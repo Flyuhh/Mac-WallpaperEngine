@@ -1,0 +1,53 @@
+mod app;
+mod audio;
+mod desk;
+mod media;
+mod library;
+mod look;
+mod player;
+mod saver;
+mod scene;
+mod steam;
+mod workshop;
+
+use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder, Manager, RunEvent, WindowEvent};
+
+/// Opens the main window, making it first if the app has been running without one.
+fn show(app: &tauri::AppHandle) {
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let w = app.get_webview_window("main").map_or_else(|| tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build(), Ok);
+    match w { Ok(w) => { let _ = w.show(); let _ = w.set_focus(); } Err(e) => eprintln!("window: {e:#}") }
+}
+
+/// Search boxes don't need word suggestions, and asking macOS for them can stall typing.
+fn quiet_typing() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let d = NSUserDefaults::standardUserDefaults();
+    for k in ["NSAutomaticTextCompletionEnabled", "NSAutomaticInlinePredictionEnabled", "NSAutomaticSpellingCorrectionEnabled", "WebAutomaticSpellingCorrectionEnabled", "WebContinuousSpellCheckingEnabled"] { d.setBool_forKey(false, &NSString::from_str(k)) }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![app::snapshot, app::linked, app::apply, app::clear, app::set_playback, app::set_properties, app::set_favorite, app::import,
+            app::link_begin, app::link_poll, app::unlink, app::account, app::browse, app::subscribe, app::download, app::engine_assets, app::set_playlist, app::next, app::remove, app::programs, app::at_login, app::set_at_login, app::try_saver, app::set_preset, app::set_look, app::set_key, app::resume, app::reset, app::about, app::open_data, app::open_page, app::save_playlist, app::creator, app::edit_open, app::edit_picture, app::edit_still, app::edit_save])
+        .setup(|a| {
+            quiet_typing();
+            a.manage(app::App::new(a.path().app_data_dir()?)?);
+            // At login only wallpapers and the menu bar item appear, with no window or Dock icon until asked for.
+            if desk::opened_at_login() { a.set_activation_policy(tauri::ActivationPolicy::Accessory) } else { show(a.handle()) }
+            let item = |id, t| MenuItem::with_id(a, id, t, true, None::<&str>);
+            let menu = Menu::with_items(a, &[&item("open", "Open Driftpane")?, &item("pause", "Pause or Resume Wallpapers")?, &item("next", "Next in Playlist")?, &item("quit", "Quit Driftpane")?])?;
+            TrayIconBuilder::new().icon(a.default_window_icon().expect("bundled icon").clone()).tooltip("Driftpane").menu(&menu)
+                .on_menu_event(|a, e| match e.id().as_ref() { "open" => show(a), "pause" => { app::toggle_pause(); } "next" => app::advance(a), "quit" => a.exit(0), _ => {} }).build(a)?;
+            app::start(a.handle());
+            if let Err(e) = app::listen(a.handle(), &a.state::<app::App>().keys()) { eprintln!("shortcuts: {e}") }
+            app::start_timer(a.handle().clone());
+            Ok(())
+        })
+        // Closing the window keeps wallpapers running; quit from the menu bar.
+        .on_window_event(|w, e| if let WindowEvent::CloseRequested { api, .. } = e { api.prevent_close(); let _ = w.hide(); })
+        .build(tauri::generate_context!()).expect("could not start Driftpane")
+        .run(|a, e| match e { RunEvent::Reopen { .. } => show(a), RunEvent::Exit => app::finish(a), _ => {} });
+}

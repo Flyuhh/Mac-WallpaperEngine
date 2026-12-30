@@ -1,0 +1,48 @@
+[package]
+name = "driftpane"
+version = "0.1.0"
+edition = "2021"
+description = "Animated wallpaper client for macOS with Steam Workshop support"
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+reqwest = { version = "0.13", features = ["json", "form", "query"] }
+steam-vent = "0.5"
+steam-vent-proto = "0.5"
+qrcode = "0.15"
+lz4_flex = "1"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+lzma-rs = "0.3"
+zstd = "0.13"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
+base64 = "0.22"
+futures-util = "0.3"
+texpresso = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tga"] }
+security-framework = "3"
+rquickjs = { version = "0.15", features = ["loader"] }
+glow = "0.18"
+glslang = "0.9"
+spirv-cross2 = { version = "0.7", default-features = false, features = ["glsl"] }
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-web-kit = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-video"] }
+objc2-foundation = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-avf-audio = "0.3"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-quartz-core = "0.3"
+tauri-plugin-global-shortcut = "2"
