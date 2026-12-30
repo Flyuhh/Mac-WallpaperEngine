@@ -15,9 +15,9 @@ The app is signed only for local use. After a rebuild, macOS may ask again befor
 
 ## Releases
 
-Change `version` in `Cargo.toml` and push to `main`. GitHub then builds the app and adds it to Releases as `v` plus that version; a version that's already released is skipped. Versions with a dash, such as `0.2.0-beta.1`, are marked as pre-releases.
+Change `version` in `Cargo.toml` and push to `main`. GitHub then builds the app and adds it to Releases as a disk image (`.dmg`), tagged `v` plus that version; a version that's already released is skipped. Versions with a dash, such as `0.2.0-beta.1`, are marked as pre-releases.
 
-Release builds are for Macs with Apple silicon and aren't notarized by Apple, so macOS blocks the first launch. To allow it, open System Settings → Privacy & Security and choose **Open Anyway**.
+To install, open the disk image and drag Driftpane to Applications. Release builds are for Macs with Apple silicon and aren't notarized by Apple, so macOS blocks the first launch. To allow it, open System Settings → Privacy & Security and choose **Open Anyway**.
 
 ## Linking Steam
 

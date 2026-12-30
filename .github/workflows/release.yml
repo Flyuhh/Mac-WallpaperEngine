@@ -48,7 +48,15 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           codesign --verify --deep --strict dist/Driftpane.app
-          ditto -c -k --keepParent dist/Driftpane.app "dist/Driftpane-$VERSION-apple-silicon.zip"
+          mkdir dist/dmg
+          ditto dist/Driftpane.app dist/dmg/Driftpane.app
+          ln -s /Applications dist/dmg/Applications
+          # Making a disk image sometimes fails with "Resource busy" on GitHub's Macs, so try a few times.
+          for TRY in 1 2 3; do
+            hdiutil create -volname Driftpane -srcfolder dist/dmg -fs HFS+ -format UDZO -ov "dist/Driftpane-$VERSION-apple-silicon.dmg" && break
+            test "$TRY" != 3
+            sleep 10
+          done
 
       - name: Publish
         if: steps.version.outputs.new
@@ -56,5 +64,5 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           case "$VERSION" in *-*) PRE=--prerelease ;; *) PRE= ;; esac
-          gh release create "v$VERSION" "dist/Driftpane-$VERSION-apple-silicon.zip" \
+          gh release create "v$VERSION" "dist/Driftpane-$VERSION-apple-silicon.dmg" \
             --title "Driftpane $VERSION" --target "$GITHUB_SHA" --generate-notes $PRE
