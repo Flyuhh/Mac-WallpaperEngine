@@ -4,10 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo build --release --features tauri/custom-protocol
 A=dist/Driftpane.app
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 rm -rf "$A"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 cp target/release/driftpane "$A/Contents/MacOS/"
 cp icons/icon.icns "$A/Contents/Resources/"
-cat > "$A/Contents/Info.plist" <<'P'
+cat > "$A/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -16,8 +17,8 @@ cat > "$A/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>driftpane</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$VERSION</string>
 <key>LSMinimumSystemVersion</key><string>14.2</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>Lets wallpapers move with the sound your Mac is playing. Sound is only measured, never saved or sent.</string>

@@ -1,0 +1,60 @@
+name: Release
+
+# Builds Driftpane and publishes it when Cargo.toml gets a version that hasn't been released yet.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version
+        id: version
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          TAGS=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if echo "$TAGS" | grep -qxF "v$VERSION"; then
+            echo "v$VERSION is already released."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.version.outputs.new
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          scripts/bundle.sh
+
+      - name: Pack
+        if: steps.version.outputs.new
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          codesign --verify --deep --strict dist/Driftpane.app
+          ditto -c -k --keepParent dist/Driftpane.app "dist/Driftpane-$VERSION-apple-silicon.zip"
+
+      - name: Publish
+        if: steps.version.outputs.new
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          case "$VERSION" in *-*) PRE=--prerelease ;; *) PRE= ;; esac
+          gh release create "v$VERSION" "dist/Driftpane-$VERSION-apple-silicon.zip" \
+            --title "Driftpane $VERSION" --target "$GITHUB_SHA" --generate-notes $PRE

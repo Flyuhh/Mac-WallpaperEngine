@@ -13,6 +13,12 @@ Needs Rust (`brew install rust`) and Apple's Command Line Tools.
 
 The app is signed only for local use. After a rebuild, macOS may ask again before letting it read its saved Steam sign-in. Closing the window leaves wallpapers running; quit from the menu bar icon.
 
+## Releases
+
+Change `version` in `Cargo.toml` and push to `main`. GitHub then builds the app and adds it to Releases as `v` plus that version; a version that's already released is skipped. Versions with a dash, such as `0.2.0-beta.1`, are marked as pre-releases.
+
+Release builds are for Macs with Apple silicon and aren't notarized by Apple, so macOS blocks the first launch. To allow it, open System Settings → Privacy & Security and choose **Open Anyway**.
+
 ## Linking Steam
 
 Choose **Link Steam** and scan the code with the Steam mobile app. Your password is never entered in Driftpane. The sign-in token is kept in the macOS Keychain, and **Unlink** deletes it. Sign-in and downloads use the same network protocol as the Steam client, which Valve doesn't document for third-party apps, so a Steam change could break them.
