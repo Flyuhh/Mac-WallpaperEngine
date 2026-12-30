@@ -8,6 +8,7 @@ mod player;
 mod saver;
 mod scene;
 mod steam;
+mod vault;
 mod workshop;
 
 use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder, Manager, RunEvent, WindowEvent};
@@ -46,8 +47,8 @@ fn main() {
             app::start_timer(a.handle().clone());
             Ok(())
         })
-        // Closing the window keeps wallpapers running; quit from the menu bar.
-        .on_window_event(|w, e| if let WindowEvent::CloseRequested { api, .. } = e { api.prevent_close(); let _ = w.hide(); })
+        // Closing the window leaves only the menu bar icon, with wallpapers running; quit from its menu.
+        .on_window_event(|w, e| if let WindowEvent::CloseRequested { api, .. } = e { api.prevent_close(); let _ = w.hide(); let _ = w.app_handle().set_activation_policy(tauri::ActivationPolicy::Accessory); })
         .build(tauri::generate_context!()).expect("could not start Driftpane")
         .run(|a, e| match e { RunEvent::Reopen { .. } => show(a), RunEvent::Exit => app::finish(a), _ => {} });
 }

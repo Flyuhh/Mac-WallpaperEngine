@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
 fn msg(e: impl Into<anyhow::Error>) -> String { format!("{:#}", e.into()) }
-const KEYCHAIN: (&str, &str) = ("app.driftpane.client", "steam");
+const KEYCHAIN: &str = "app.driftpane.client";
 
 thread_local! { static STAGE: RefCell<Stage> = RefCell::default(); }
 
@@ -18,7 +18,7 @@ thread_local! { static STAGE: RefCell<Stage> = RefCell::default(); }
 pub struct Playlist { pub items: Vec<String>, pub minutes: u32, pub shuffle: bool, pub on: bool }
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config { pub playlist: Playlist, /** Playlists kept under a name. */ pub playlists: BTreeMap<String, Playlist>, pub assigned: BTreeMap<String, String>, pub properties: HashMap<String, Map<String, Value>>, pub playback: Playback, /** Keyboard shortcuts that work in every app, by what they do. */ pub keys: BTreeMap<String, String>, pub favorites: Vec<String>, /** Named sets of properties, for each wallpaper. */ pub presets: HashMap<String, BTreeMap<String, Map<String, Value>>> }
+pub struct Config { pub playlist: Playlist, /** Playlists kept under a name. */ pub playlists: BTreeMap<String, Playlist>, pub assigned: BTreeMap<String, String>, pub properties: HashMap<String, Map<String, Value>>, pub playback: Playback, /** Keyboard shortcuts that work in every app, by what they do. */ pub keys: BTreeMap<String, String>, pub favorites: Vec<String>, /** Named sets of properties, for each wallpaper. */ pub presets: HashMap<String, BTreeMap<String, Map<String, Value>>>, /** Where the Keychain keeps the Steam sign-in; 0 after unlinking. */ pub place: Option<u32> }
 
 pub struct App { data: PathBuf, config: Mutex<Config>, http: reqwest::Client, steam: tokio::sync::Mutex<Option<Arc<Steam>>>, owns: Mutex<bool>, login: tokio::sync::Mutex<Option<Option<Credentials>>>, busy: Mutex<Vec<String>>, /** Wallpapers wait for an answer, because opening them crashed last time. */ held: std::sync::atomic::AtomicBool }
 
@@ -48,7 +48,10 @@ impl App {
     async fn credentials(&self) -> Option<Credentials> {
         let mut login = self.login.lock().await;
         if login.is_none() {
-            *login = Some(tokio::task::spawn_blocking(|| security_framework::passwords::get_generic_password(KEYCHAIN.0, KEYCHAIN.1).ok().and_then(|b| serde_json::from_slice(&b).ok())).await.ok().flatten());
+            let old = self.config.lock().unwrap().place.unwrap_or(1);
+            let found = if old == 0 { None } else { tokio::task::spawn_blocking(move || crate::vault::read(KEYCHAIN, old)).await.ok().flatten() };
+            if let Some((_, new)) = &found { if *new != old { if let Err(e) = self.save(|c| c.place = Some(*new)) { eprintln!("settings: {e}") } } }
+            *login = Some(found.and_then(|(b, _)| serde_json::from_slice(&b).ok()));
         }
         login.clone().flatten()
     }
@@ -405,7 +408,9 @@ pub async fn link_poll(st: State<'_, App>, client_id: String, request_id: String
     match steam::poll_qr(&st.http, &client_id, &request_id).await.map_err(msg)? {
         Poll::Waiting { new_url, new_client_id } => Ok(LinkState { done: false, svg: new_url.map(|u| qr(&u)).transpose()?, client_id: new_client_id }),
         Poll::Done(c) => {
-            security_framework::passwords::set_generic_password(KEYCHAIN.0, KEYCHAIN.1, &serde_json::to_vec(&c).map_err(msg)?).map_err(msg)?;
+            let old = st.config.lock().unwrap().place.unwrap_or(1);
+            let new = crate::vault::write(KEYCHAIN, old, &serde_json::to_vec(&c).map_err(msg)?).map_err(msg)?;
+            st.save(|c| c.place = Some(new))?;
             *st.steam.lock().await = None;
             *st.login.lock().await = Some(Some(c));
             Ok(LinkState { done: true, ..Default::default() })
@@ -415,7 +420,9 @@ pub async fn link_poll(st: State<'_, App>, client_id: String, request_id: String
 #[tauri::command]
 pub async fn unlink(st: State<'_, App>) -> Res<()> {
     *st.steam.lock().await = None; *st.owns.lock().unwrap() = false; *st.login.lock().await = Some(None);
-    security_framework::passwords::delete_generic_password(KEYCHAIN.0, KEYCHAIN.1).map_err(msg)
+    let old = st.config.lock().unwrap().place.unwrap_or(1);
+    if old > 0 { crate::vault::erase(KEYCHAIN, old).map_err(msg)? }
+    st.save(|c| c.place = Some(0)).map(|_| ())
 }
 #[derive(Serialize)]
 pub struct Account { owns: bool, subscriptions: Vec<Item> }

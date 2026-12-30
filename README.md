@@ -11,7 +11,7 @@ Needs Rust (`brew install rust`) and Apple's Command Line Tools.
     scripts/bundle.sh
     open dist/Driftpane.app
 
-The app is signed only for local use. After a rebuild, macOS may ask again before letting it read its saved Steam sign-in. Closing the window leaves wallpapers running; quit from the menu bar icon.
+The app is signed only for local use. After a rebuild, macOS may ask again before letting it read its saved Steam sign-in. Closing the window also removes Driftpane from the Dock and leaves wallpapers running; reopen or quit it from the menu bar icon.
 
 ## Releases
 
