@@ -21,7 +21,7 @@ const filterTags = (groups = GROUPS) => ({ tags: [...must], excluded: groups.fla
 const passes = w => { const tags = [...(w.tags || []), ...(S.subs.find(s => s.id === w.id)?.tags || []), kindOf(w).replace(/^./, c => c.toUpperCase())], { tags: need, excluded } = filterTags(GROUPS.filter(g => g !== 'Age rating')); return need.every(t => tags.includes(t)) && !excluded.some(t => tags.includes(t)); };
 let filterTimer;
 function filters() {
-  const box = $('#filters'), label = () => { const b = $('#filter'); b.textContent = filtering() ? 'Filter results (filtered)' : 'Filter results'; b.classList.toggle('on', filtering()); reset.disabled = !filtering(); };
+  const box = $('#filters'), label = () => { const b = $('#filter'); b.replaceChildren(...with_('list', filtering() ? 'Filter results (filtered)' : 'Filter results')); b.classList.toggle('on', filtering()); reset.disabled = !filtering(); };
   const changed = () => { S.rows = {}; label(); clearTimeout(filterTimer); if (S.view === 'library') library(); else if (S.view === 'workshop') filterTimer = setTimeout(() => search(1), 300); };
   const open = box.children.length ? new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.group)) : new Set(['Type', 'Genre']);
   const reset = el('button', { className: 'primary', onclick: () => { clearFilters(); filters(); changed(); } }, 'Reset filters');
@@ -46,8 +46,16 @@ const SORTS = { library: [['name', 'Name'], ['type', 'Type'], ['favorite', 'Favo
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v);
+  // The part of a slider that is filled in.
+  if (props.type === 'range') { const fill = () => e.style.setProperty('--f', `${(e.value - e.min) / (e.max - e.min || 1) * 100}%`); fill(); e.addEventListener('input', fill); }
   e.append(...kids.filter(k => k != null)); return e;
 }
+// Symbols drawn for Driftpane, on a 24 by 24 grid.
+const ICONS = { image: 'M3 5h18v14H3zM6 16l4-5 3 3 2-2 3 4', compass: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M15.5 8.5l-2 5-5 2 2-5z', bag: 'M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0', screen: 'M3 4h18v12H3zM8 20h8M12 16v4', gear: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2',
+  list: 'M9 6h12M9 12h12M9 18h12M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2', up: 'M6 15l6-6 6 6', folder: 'M3 6h6l2 2h10v11H3z', save: 'M4 4h13l3 3v13H4zM8 4v5h7V4M8 20v-6h8v6', plus: 'M12 5v14M5 12h14', pencil: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', open: 'M12 15V4M8 8l4-4 4 4M4 14v6h16v-6', next: 'M6 5l9 7-9 7zM18 5v14',
+  palette: 'M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-3 2-3h3c2 0 3-1 3-3 0-5-4-9-9-9M8 10h.01M12 7.5h.01M16 10h.01', play: 'M7 5l11 7-11 7z', flip: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4', circles: 'M12 4a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M8 11a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M16 11a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9', reset: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5', cup: 'M7 4h10v5a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.5 5M17 6h3c0 3-1 5-3.5 5M12 14v4M8 20h8', medal: 'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12M8.5 14L7 21l5-2.5L17 21l-1.5-7', note: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0' };
+function ico(name) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ico'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s; }
+const with_ = (name, text) => [ico(name), el('span', {}, text)];
 const WAITING = 'Checking your Steam sign-in. If macOS asks for Keychain access, answer that prompt.';
 let toastTimer;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('on'), 5000); }
@@ -73,9 +81,9 @@ async function loadAccount() {
 
 function card(w) {
   const src = image(w), kind = kindOf(w), playing = !S.held && Object.values(S.config.assigned).includes(w.id), p = S.busy[w.id];
-  const b = el('button', { className: 'card' + (S.sel?.id === w.id ? ' on' : ''), title: w.title, onclick: () => { S.sel = w; document.querySelectorAll('.card.on').forEach(c => c.classList.remove('on')); b.classList.add('on'); details(); }, ondblclick: () => local(w.id) ? apply(w) : download(w) },
+  const b = el('button', { className: 'card' + (S.sel?.id === w.id ? ' on' : ''), title: w.title, onclick: () => { S.sel = w; document.querySelectorAll('.card.on').forEach(c => c.classList.remove('on')); b.classList.add('on'); details(); playlist(); }, ondblclick: () => local(w.id) ? apply(w) : download(w) },
     src ? el('img', { src, alt: '', loading: 'lazy' }) : el('div', { className: 'blank' }), el('b', {}, el('span', {}, w.title)),
-    el('small', {}, playing ? el('i', {}, 'Playing') : S.view !== 'library' && local(w.id) ? el('i', {}, 'Installed') : null, S.config.favorites.includes(w.id) ? el('i', { 'aria-label': 'Favorite' }, '★') : null),
+    el('small', {}, playing ? el('i', {}, 'Playing') : S.view !== 'library' && local(w.id) ? el('i', {}, 'Installed') : null, (w.tags || S.subs.find(s => s.id === w.id)?.tags || []).includes('Approved') ? el('i', { className: 'won', title: 'Approved', 'aria-label': 'Approved' }, ico('cup')) : null, S.config.favorites.includes(w.id) ? el('i', { 'aria-label': 'Favorite' }, '♥') : null),
     el('em', { hidden: !p && !(S.view === 'library' && !local(w.id)), className: p ? '' : 'todo' }, p ? percent(p) : `Not downloaded\n${mb(w.size)}`));
   b.dataset.id = w.id; if (kind) b.title += ` (${kind[0].toUpperCase() + kind.slice(1)})`;
   return b;
@@ -85,12 +93,13 @@ const empty = (h, t, ...a) => el('div', { className: 'empty' }, el('h2', {}, h),
 
 function render() {
   document.querySelectorAll('nav>button').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
-  const grid = S.view in SORTS; $('header').hidden = !grid; $('#filters').hidden = !grid || !showFilters; $('#filter').setAttribute('aria-expanded', showFilters); $('aside').hidden = ['displays', 'settings', 'editor'].includes(S.view); $('#open-editor').hidden = !S.edit; document.body.classList.toggle('wide', $('aside').hidden);
+  const grid = S.view in SORTS; $('header').hidden = !grid; $('#order').hidden = S.view !== 'library'; $('#filters').hidden = !grid || !showFilters; $('#filter').setAttribute('aria-expanded', showFilters); $('aside').hidden = ['displays', 'settings', 'editor'].includes(S.view); $('#open-editor').hidden = !S.edit; document.body.classList.toggle('wide', $('aside').hidden);
   const acc = $('#account'); acc.replaceChildren();
   if (S.linked) acc.append(el('span', {}, `Steam: ${S.linked}`), S.error ? el('span', {}, S.error) : null || '', el('button', { onclick: async () => { await call('unlink'); S.linked = null; S.subs = []; S.owns = false; render(); } }, 'Unlink'));
   else if (S.linked === undefined) acc.append(el('span', {}, WAITING));
   else acc.append(el('button', { className: 'primary', onclick: link }, 'Link Steam'));
-  const where = $('#where'); where.replaceChildren(S.displays.length > 1 ? el('select', { 'aria-label': 'Display that new wallpapers go to', onchange: e => { S.target = e.target.value; } }, el('option', { value: '' }, 'All displays'), ...S.displays.map(d => el('option', { value: d.id, selected: d.id === S.target }, d.name))) : el('b', {}, S.displays[0]?.name || ''));
+  const aim = S.displays.find(d => d.id === S.target);
+  $('#where').replaceChildren(el('b', {}, aim?.name || (S.displays.length > 1 ? 'All displays' : S.displays[0]?.name || '')), el('button', { onclick: () => setView('displays') }, 'Choose display'));
   pages(); ({ library, discover, workshop, displays, settings, editor })[S.view](); details(); playlist();
 }
 // Asks for one thing in a dialog; an error from `act` keeps it open.
@@ -212,18 +221,21 @@ function loadPlaylist(p) {
 function playlist() {
   const f = $('#playlist'); f.hidden = S.view !== 'library'; if (f.hidden) return;
   const p = S.config.playlist, save = async c => { S.config = await call('set_playlist', { playlist: { ...p, minutes: p.minutes || 30, ...c } }); render(); };
-  f.replaceChildren(el('b', {}, 'Playlist'), el('div', { className: 'strip' }, ...(p.items.length ? p.items.map(id => { const w = local(id), src = w && image(w), t = w?.title || 'Missing wallpaper';
-    return el('button', { title: `Remove ${t}`, 'aria-label': `Remove ${t} from playlist`, onclick: () => save({ items: p.items.filter(i => i !== id) }) }, src ? el('img', { src, alt: '' }) : t); }) : [el('span', {}, 'Add wallpapers from the details panel to rotate through them.')])),
+  const chosen = S.sel && local(S.sel.id), can = chosen?.supported && !p.items.includes(chosen.id);
+  f.replaceChildren(el('b', {}, 'Playlist'), el('button', { className: 'primary', disabled: !can, title: chosen ? '' : 'Select a wallpaper first', onclick: () => save({ items: [...p.items, chosen.id] }) }, ...with_('plus', 'Add wallpaper')), el('div', { className: 'strip' }, ...(p.items.length ? p.items.map(id => { const w = local(id), src = w && image(w), t = w?.title || 'Missing wallpaper';
+    return el('button', { title: `Remove ${t}`, 'aria-label': `Remove ${t} from playlist`, onclick: () => save({ items: p.items.filter(i => i !== id) }) }, src ? el('img', { src, alt: '' }) : t); }) : [el('span', {}, 'Select a wallpaper, then add it here to rotate through several.')])),
     el('label', {}, 'Every ', el('input', { type: 'number', min: 1, max: 1440, value: p.minutes || 30, onchange: e => save({ minutes: Math.min(1440, Math.max(1, Math.round(+e.target.value) || 30)) }) }), ' min'),
     el('label', {}, el('input', { type: 'checkbox', checked: p.shuffle, onchange: e => save({ shuffle: e.target.checked }) }), ' Shuffle'),
-    el('button', { disabled: !Object.keys(S.config.playlists || {}).length, onclick: () => loadPlaylist(p) }, 'Load…'), el('button', { disabled: !p.items.length, onclick: () => savePlaylist(p) }, 'Save…'),
-    el('button', { disabled: !p.items.length, onclick: () => call('next') }, 'Next'), el('button', { className: p.on ? '' : 'primary', disabled: !p.on && p.items.length < 2, onclick: () => save({ on: !p.on }) }, p.on ? 'Stop' : 'Start'));
+    el('button', { disabled: !Object.keys(S.config.playlists || {}).length, onclick: () => loadPlaylist(p) }, ...with_('folder', 'Load')), el('button', { disabled: !p.items.length, onclick: () => savePlaylist(p) }, ...with_('save', 'Save')),
+    el('button', { disabled: !p.items.length, onclick: () => call('next') }, ...with_('next', 'Next')), el('button', { className: p.on ? '' : 'primary', disabled: !p.on && p.items.length < 2, onclick: () => save({ on: !p.on }) }, p.on ? 'Stop' : 'Start'));
 }
 function library() {
   const q = $('#search').value.toLowerCase(), sort = $('#sort').value, fav = w => S.config.favorites.includes(w.id);
   const match = w => w.title.toLowerCase().includes(q) && passes(w);
   const mine = S.lib.filter(match), rest = S.subs.filter(w => !local(w.id) && match(w));
+  mine.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
   if (sort === 'type') mine.sort((a, b) => a.kind.localeCompare(b.kind)); if (sort === 'favorite') mine.sort((a, b) => fav(b) - fav(a));
+  if (S.down) { mine.reverse(); rest.reverse(); }
   const out = [];
   if (mine.length) out.push(el('h2', { className: 'group' }, `Installed (${mine.length})`), el('div', { className: 'grid' }, ...mine.map(card)));
   if (rest.length) out.push(el('h2', { className: 'group' }, `Subscribed on Steam (${rest.length})`), el('div', { className: 'grid' }, ...rest.map(card)));
@@ -272,9 +284,17 @@ async function discover() {
   }
 }
 function displays() {
-  $('#content').replaceChildren(el('div', { className: 'panel' }, ...S.displays.map(d => { const id = S.config.assigned[d.id];
-    return el('div', { className: 'field' }, el('div', {}, el('b', {}, d.name), el('div', {}, `${d.width} × ${d.height}${d.main ? ' · Main' : ''}`)),
-      el('div', {}, id ? (local(id)?.title || 'Missing wallpaper') : 'macOS wallpaper', id ? el('div', {}, el('button', { onclick: async () => { S.config = await call('clear', { display: d.id }); render(); } }, 'Remove')) : null)); })));
+  const all = S.displays, many = all.length > 1, aim = all.find(d => d.id === S.target) || (many ? null : all[0]);
+  // Drawn where they stand, to scale.
+  const left = Math.min(...all.map(d => d.x)), top = Math.min(...all.map(d => d.y)), wide = Math.max(...all.map(d => d.x + d.width)) - left, high = Math.max(...all.map(d => d.y + d.height)) - top, k = Math.min(620 / wide, 270 / high);
+  const screens = el('div', { className: 'screens', style: `width:${wide * k}px;height:${high * k}px` }, ...all.map((d, i) => { const id = S.config.assigned[d.id], w = id && local(id), src = w && image(w);
+    return el('button', { className: !aim || aim === d ? 'on' : '', 'aria-pressed': !aim || aim === d, 'aria-label': `${d.name}: ${id ? w?.title || 'Missing wallpaper' : 'macOS wallpaper'}`, title: id ? w?.title || 'Missing wallpaper' : 'macOS wallpaper', style: `left:${(d.x - left) * k}px;top:${(d.y - top) * k}px;width:${d.width * k - 4}px;height:${d.height * k - 4}px`, onclick: () => { S.target = d.id; render(); } },
+      src ? el('img', { src, alt: '' }) : el('i', {}, i + 1), el('span', {}, `${d.width}x${d.height}, ${d.name}`)); }));
+  const on = (aim ? [aim] : all).filter(d => S.config.assigned[d.id]);
+  $('#content').replaceChildren(el('div', { className: 'choose' }, el('h1', {}, 'Choose Display'),
+    many ? choice('How displays are used', [['each', 'Wallpaper per display'], ['all', 'Same wallpaper on all displays']], aim ? 'each' : 'all', v => { S.target = v === 'all' ? '' : (all.find(d => d.main) || all[0]).id; render(); }) : null, screens,
+    el('div', { className: 'row' }, el('button', { className: 'primary', onclick: () => setView('library') }, 'Change Wallpaper'),
+      el('button', { disabled: !on.length, onclick: async () => { for (const d of on) S.config = await call('clear', { display: d.id }); render(); } }, 'Remove Wallpaper'))));
 }
 // A small window over the page; `list` makes its contents again after every change.
 function sheet(title, list) {
@@ -305,7 +325,7 @@ function hotkeys(draw) {
     const b = el('button', { onclick: () => record(b, key => { b.textContent = label; if (key) set(key); }) }, label);
     return el('div', { className: 'rule' }, el('b', {}, name), b, el('button', { disabled: !now, 'aria-label': `Clear the shortcut for ${name}`, onclick: () => set(null) }, 'Clear')); })];
 }
-const THEMES = [['', 'Follow macOS'], ['light', 'Light'], ['dark', 'Dark'], ['ocean', 'Ocean'], ['violet', 'Violet'], ['forest', 'Forest']];
+const THEMES = [['', 'Night sky'], ['system', 'Follow macOS'], ['light', 'Light'], ['dark', 'Dark'], ['ocean', 'Ocean'], ['violet', 'Violet'], ['forest', 'Forest']];
 function theme(t) { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; localStorage.theme = t; }
 theme(localStorage.theme || '');
 const LEVELS = {
@@ -322,7 +342,7 @@ function settings() {
   const slide = (label, key, min, max, step, say = v => v, scale = 1) => { const out = el('output', {}, `${say(Math.round(p[key] * scale))}`);
     return line(label, el('span', { className: 'slide' }, el('input', { type: 'range', min, max, step, value: p[key] * scale, 'aria-label': label, oninput: e => { out.textContent = say(e.target.value); }, onchange: e => { p[key] = +e.target.value / scale; save(); } }), out)); };
   const press = (label, word, act, more = {}, help) => line(label, el('button', { onclick: act, ...more }, word), help);
-  const group = (title, ...rows) => el('fieldset', {}, el('legend', {}, title), ...rows);
+  const group = (title, ...rows) => el('fieldset', {}, el('legend', {}, ...({ Playback: 'play', Quality: 'medal', Audio: 'note', macOS: 'screen', Appearance: 'palette' }[title] ? with_({ Playback: 'play', Quality: 'medal', Audio: 'note', macOS: 'screen', Appearance: 'palette' }[title], title) : [title])), ...rows);
   const RUN = ['run', 'Keep running'], MUTE = ['mute', 'Mute'], PAUSE = ['pause', 'Pause'], STOP = ['stop', 'Stop (free memory)'], EACH = ['pause', 'Pause per display'], ALL = ['all', 'Pause all displays'];
   const level = Object.keys(LEVELS).find(k => Object.entries(LEVELS[k]).every(([a, v]) => p[a] === v));
   const post = p.glow ? p.hdr ? 'hdr' : 'on' : 'off';
@@ -340,7 +360,7 @@ function settings() {
       group('Quality', el('div', { className: 'levels', role: 'group', 'aria-label': 'Quality presets' }, ...Object.keys(LEVELS).map(k => el('button', { 'aria-pressed': k === level, className: k === level ? 'on' : '', onclick: async () => { Object.assign(p, LEVELS[k]); await save(); settings(); } }, k))),
         slide('FPS', 'fps', 10, 120, 5), line('Post-processing', choice('Post-processing', [['off', 'Disabled'], ['on', 'Enabled'], ['hdr', 'Ultra (HDR displays)']], post, async v => { p.glow = v !== 'off'; p.hdr = v === 'hdr'; await save(); settings(); }), 'Glow and other finishing effects. Ultra lets scenes made for HDR go brighter than white.'),
         pick('Anti-aliasing', 'samples', [['0', 'Disabled'], ['2', 'MSAA x2'], ['4', 'MSAA x4'], ['8', 'MSAA x8']]), line('Texture resolution', choice('Texture resolution', [['full', 'High Quality'], ['half', 'Half']], p.half ? 'half' : 'full', v => { p.half = v === 'half'; save(); })),
-        pick('Shadows', 'shadows', [['off', 'Disabled'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]), check('Soft shadows (PCSS)', 'soft', 'Shadows blur more the farther they fall. Uses more of the graphics chip.'), pick('Ambient occlusion', 'around', [['0', 'Disabled'], ['8', 'Low'], ['16', 'High'], ['32', 'Ultra']], 'Darkens corners and creases in 3D scenes that have lights.'), check('Reflections', 'mirrors'))],
+        pick('Shadows', 'shadows', [['off', 'Disabled'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]), check('Soft shadows (PCSS)', 'soft', 'Shadows blur more the farther they fall. Uses more of the graphics chip.'), pick('Ambient occlusion (SSAO)', 'around', [['0', 'Disabled'], ['8', 'Low'], ['16', 'High'], ['32', 'Ultra']], 'Darkens corners and creases in 3D scenes that have lights.'), check('Reflections', 'mirrors'))],
     General: () => [
       group('Automatic startup', line('Start with macOS', el('input', { id: 'login', type: 'checkbox', disabled: true, onchange: async e => { try { startup(await call('set_at_login', { on: e.target.checked })); } catch { startup(await call('at_login')); } } })), el('small', { id: 'login-note' }), check('Protect against crashes', 'guard', 'If Driftpane stops while opening a wallpaper, it starts without it next time.')),
       group('Basic setup', press('Hotkeys', 'Edit', () => sheet('Hotkeys', hotkeys)), line('Wallpaper transition', choice('Wallpaper transition', [['none', 'None'], ['fade', 'Fade']], p.fade ? 'fade' : 'none', v => { p.fade = v === 'fade'; save(); }))),
@@ -370,9 +390,10 @@ function settings() {
 }
 const choice = (label, list, now, set) => el('select', { 'aria-label': label, onchange: e => set(e.target.value) }, ...list.map(([v, t]) => el('option', { value: v, selected: v === now }, t)));
 function startup(state) { const b = $('#login'); if (!b) return; b.disabled = false; b.checked = state !== 'off'; $('#login-note').textContent = state === 'waiting' ? 'Allow Driftpane under Login Items in System Settings to finish turning this on.' : ''; }
-const field = (label, input) => el('label', { className: 'field' }, el('span', {}, label), input);
+const MARKS = { 'Scheme color': 'palette', 'Playback rate': 'play', Alignment: 'image', Flip: 'flip', 'Image filter': 'circles' };
+const field = (label, input) => el('label', { className: 'field' }, el('span', {}, ...(MARKS[label] && S.view !== 'editor' ? with_(MARKS[label], label) : [label])), input);
 
-const LABELS = { ui_browse_properties_scheme_color: 'Accent color' };
+const LABELS = { ui_browse_properties_scheme_color: 'Scheme color' };
 const labelOf = (k, p) => clean((LABELS[p.text] || p.text || k).replace(/<[^>]*>/g, ' ').replace(/^ui_/, '').replace(/_/g, ' ')) || k;
 function property(w, key, p, values) {
   const now = values[key] ?? p.value, set = async v => { values[key] = v; S.config = await call('set_properties', { id: w.id, values }); }, text = labelOf(key, p);
@@ -389,9 +410,9 @@ function property(w, key, p, values) {
 // Names are looked up once each, and left out if Steam doesn't say.
 const makers = {};
 function maker(id) {
-  const p = el('p', { className: 'facts' }, '\u00a0'); if (!S.linked || !id || id === '0') { p.hidden = true; return p; }
+  const p = el('p', { className: 'maker' }, '\u00a0'); if (!S.linked || !id || id === '0') { p.hidden = true; return p; }
   // The line keeps its place while the name loads, so the buttons below never move under the pointer.
-  (makers[id] ||= invoke('creator', { id }).catch(() => { delete makers[id]; return ''; })).then(n => { if (n) p.textContent = `By ${n}`; });
+  (makers[id] ||= invoke('creator', { id }).catch(() => { delete makers[id]; return ''; })).then(n => { if (n) p.textContent = n; });
   return p;
 }
 // How this one wallpaper is shown, whatever the settings for all of them say.
@@ -412,7 +433,7 @@ function presets(w, values) {
   const all = S.config.presets?.[w.id] || {}, names = Object.keys(all);
   const use = async v => { S.config = await call('set_properties', { id: w.id, values: v }); details(); };
   const pick = el('select', { 'aria-label': 'Saved presets', disabled: !names.length }, ...(names.length ? names.map(n => el('option', { value: n }, n)) : [el('option', {}, 'None saved yet')]));
-  return [el('h3', {}, 'Your presets'), pick,
+  return [el('h3', {}, 'Presets'), pick,
     el('div', { className: 'pair' }, el('button', { disabled: !names.length, onclick: () => use({ ...all[pick.value] }) }, 'Load'),
       el('button', { onclick: () => { const box = el('input', { type: 'text', maxLength: 60, 'aria-label': 'Preset name', placeholder: 'Name' }); ask('Save preset', box, 'Save', async () => { S.config = await call('set_preset', { id: w.id, name: box.value, values }); }); } }, 'Save…'),
       el('button', { onclick: async () => { try { await navigator.clipboard.writeText(JSON.stringify(values)); toast('Settings copied. Paste them anywhere to share.'); } catch { toast('Could not copy the settings'); } } }, 'Copy as JSON'),
@@ -430,7 +451,7 @@ function details() {
   const info = { ...S.subs.find(s => s.id === w.id), ...Object.fromEntries(Object.entries(S.sel).filter(([, v]) => v)), ...Object.fromEntries(Object.entries(w).filter(([, v]) => v && v.length !== 0)) }, tags = info.tags || [], size = tags.find(t => / x /.test(t)), fav = S.config.favorites.includes(w.id);
   a.append(el('div', { className: 'hero' }, src ? el('img', { src, alt: '' }) : el('div', { className: 'blank' }), el('h2', {}, w.title)),
     maker(info.creator),
-    el('p', { className: 'facts' }, [kindOf(w).replace(/^./, c => c.toUpperCase()), size, mb(info.size)].filter(Boolean).join(' · ')),
+    el('p', { className: 'facts' }, [kindOf(w).replace(/^./, c => c.toUpperCase()), size, mb(info.size)].filter(Boolean).join('  ·  ')),
     el('div', { className: 'tags' }, ...tags.filter(t => t !== size && t.toLowerCase() !== kindOf(w).toLowerCase()).map(t => el('span', {}, t))),
     el('div', { className: 'row rate' }, info.score ? el('span', { role: 'img', 'aria-label': `Rated ${Math.round(info.score * 5)} out of 5` }, '★'.repeat(Math.round(info.score * 5)) + '☆'.repeat(5 - Math.round(info.score * 5))) : null, info.subscriptions ? el('small', {}, info.subscriptions.toLocaleString() + ' subscribers') : null,
       on ? el('button', { 'aria-pressed': fav, 'aria-label': 'Favorite', title: 'Favorite', className: fav ? 'on' : '', onclick: async () => { S.config = await call('set_favorite', { id: w.id, on: !fav }); render(); } }, fav ? '♥' : '♡') : null),
@@ -448,8 +469,8 @@ function details() {
   if (on) a.append(el('button', { className: 'danger', onclick: () => remove(w) }, 'Remove from library'));
   if (w.description) a.append(el('p', {}, clean(w.description)));
   if (on) { const values = { ...(S.config.properties[w.id] || {}) }, rows = Object.entries(w.properties).sort((x, y) => (x[1].order ?? 0) - (y[1].order ?? 0)).map(([k, p]) => property(w, k, p, values)).filter(Boolean);
-    const again = el('button', { onclick: async () => { S.colors = false; await call('set_look', { id: w.id, look: null }); S.config = await call('set_properties', { id: w.id, values: {} }); details(); } }, 'Reset');
-    if (w.supported) a.append(el('h3', { className: 'with' }, 'Wallpaper settings', again), ...look(w), ...(rows.length ? [el('hr'), ...rows, ...presets(w, values)] : [])); }
+    const again = el('button', { onclick: async () => { S.colors = false; await call('set_look', { id: w.id, look: null }); S.config = await call('set_properties', { id: w.id, values: {} }); details(); } }, ...with_('reset', 'Reset'));
+    if (w.supported) a.append(el('h3', { className: 'with' }, 'Wallpaper Settings', again), ...look(w), ...(rows.length ? [el('hr'), ...rows, ...presets(w, values)] : [])); }
 }
 async function apply(w) { S.config = await call('apply', { id: w.id, displays: S.target ? [S.target] : S.displays.map(d => d.id) }); S.held = false; render(); }
 function remove(w) {
@@ -478,6 +499,9 @@ async function link() {
 function setView(v, sort) { S.view = v; if (!['settings', 'displays'].includes(v)) S.was = null; if (SORTS[v]) { $('#sort').replaceChildren(...SORTS[v].map(([k, t]) => el('option', { value: k }, t))); if (sort) $('#sort').value = sort; $('#search').value = ''; $('#sort').disabled = false; $('#sort').title = ''; } if (v === 'workshop') { S.items = []; S.page = 1; S.end = false; } render(); }
 document.querySelectorAll('nav>button').forEach(b => b.onclick = () => setView(b.dataset.view));
 let typing; $('#search').oninput = () => { clearTimeout(typing); if (S.view === 'library') library(); else typing = setTimeout(() => search(1), 450); };
+for (const [v, i] of Object.entries({ library: 'image', discover: 'compass', workshop: 'bag', editor: 'pencil', displays: 'screen', settings: 'gear' })) { const b = $(`nav>button[data-view=${v}]`); b.replaceChildren(...with_(i, b.textContent)); }
+for (const [q, i] of [['#create', 'pencil'], ['#import', 'open']]) $(q).replaceChildren(...with_(i, $(q).textContent));
+$('#order').append(ico('up')); $('#order').onclick = () => { S.down = !S.down; $('#order').classList.toggle('down', S.down); library(); };
 filters();
 $('#filter').onclick = () => { showFilters = !showFilters; localStorage.filters = showFilters ? 'on' : 'off'; render(); };
 $('#sort').onchange = () => S.view === 'library' ? library() : search(1);

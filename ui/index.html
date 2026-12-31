@@ -1,9 +1,9 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Driftpane</title><link rel="stylesheet" href="style.css">
 <nav aria-label="Pages"><div id="where"></div><button data-view="library">Installed</button><button data-view="discover">Discover</button><button data-view="workshop">Workshop</button><button data-view="editor" id="open-editor" hidden>Editor</button><span></span><button data-view="displays">Displays</button><button data-view="settings">Settings</button></nav>
 <main><header><input id="search" type="search" spellcheck="false" writingsuggestions="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Search" aria-label="Search wallpapers">
-<button id="filter" aria-controls="filters">Filter results</button><span></span><select id="sort" aria-label="Sort"></select></header>
+<button id="filter" aria-controls="filters">Filter results</button><span></span><button id="order" aria-label="Reverse the order" title="Reverse the order"></button><select id="sort" aria-label="Sort"></select></header>
 <div id="body"><div id="filters" role="group" aria-label="Filters"></div><section id="content"></section></div><div id="pages" role="navigation" aria-label="Result pages"></div>
-<footer id="playlist" aria-label="Playlist"></footer><footer id="actions"><button id="import">Open from file…</button><button id="create">New from picture…</button><div id="account"></div></footer></main>
+<footer id="playlist" aria-label="Playlist"></footer><footer id="actions"><button id="create" class="primary">New from picture…</button><button id="import">Open from file…</button><div id="account"></div></footer></main>
 <aside id="details" aria-label="Wallpaper details"></aside>
 <dialog id="link"></dialog><div id="toast" role="status"></div>
 <script src="app.js"></script></html>

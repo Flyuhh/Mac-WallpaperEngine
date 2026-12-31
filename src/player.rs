@@ -46,7 +46,7 @@ impl Playback {
 }
 
 #[derive(Clone, Serialize)]
-pub struct Display { pub id: String, pub name: String, pub width: f64, pub height: f64, pub main: bool }
+pub struct Display { pub id: String, pub name: String, /** Where it stands: from the left, and down from the top. */ pub x: f64, pub y: f64, pub width: f64, pub height: f64, pub main: bool }
 
 enum Content {
     Video { player: Retained<AVQueuePlayer>, layer: Retained<AVPlayerLayer>, _loop: Retained<AVPlayerLooper> },
@@ -65,7 +65,7 @@ pub fn screens(mtm: MainThreadMarker) -> Vec<(String, Retained<NSScreen>)> {
     }).collect()
 }
 pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
-    screens(mtm).into_iter().enumerate().map(|(i, (id, s))| Display { id, name: s.localizedName().to_string(), width: s.frame().size.width, height: s.frame().size.height, main: i == 0 }).collect()
+    screens(mtm).into_iter().enumerate().map(|(i, (id, s))| Display { id, name: s.localizedName().to_string(), x: s.frame().origin.x, y: -s.frame().origin.y - s.frame().size.height, width: s.frame().size.width, height: s.frame().size.height, main: i == 0 }).collect()
 }
 
 fn url(p: &std::path::Path) -> Retained<NSURL> { NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy())) }
