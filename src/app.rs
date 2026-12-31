@@ -1,6 +1,6 @@
 //! Commands the window can call, and the state behind them.
 use std::sync::atomic::Ordering::Relaxed;
-use crate::{library::{self, Wallpaper}, player::{self, Playback, Stage}, steam::{self, Credentials, Item, Page, Poll, QrChallenge, Query, Steam}, workshop};
+use crate::{library::{self, Wallpaper}, player::{self, Playback, Stage}, steam::{self, Credentials, Item, Page, Poll, QrChallenge, Query, Steam}, update::{self, Update}, workshop};
 use objc2::MainThreadMarker;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -20,7 +20,7 @@ pub struct Playlist { pub items: Vec<String>, pub minutes: u32, pub shuffle: boo
 #[serde(default)]
 pub struct Config { pub playlist: Playlist, /** Playlists kept under a name. */ pub playlists: BTreeMap<String, Playlist>, pub assigned: BTreeMap<String, String>, pub properties: HashMap<String, Map<String, Value>>, pub playback: Playback, /** Keyboard shortcuts that work in every app, by what they do. */ pub keys: BTreeMap<String, String>, pub favorites: Vec<String>, /** Named sets of properties, for each wallpaper. */ pub presets: HashMap<String, BTreeMap<String, Map<String, Value>>>, /** Where the Keychain keeps the Steam sign-in; 0 after unlinking. */ pub place: Option<u32> }
 
-pub struct App { data: PathBuf, config: Mutex<Config>, http: reqwest::Client, steam: tokio::sync::Mutex<Option<Arc<Steam>>>, owns: Mutex<bool>, login: tokio::sync::Mutex<Option<Option<Credentials>>>, busy: Mutex<Vec<String>>, /** Wallpapers wait for an answer, because opening them crashed last time. */ held: std::sync::atomic::AtomicBool }
+pub struct App { data: PathBuf, /** A newer version that has been downloaded. */ update: Mutex<Option<PathBuf>>, config: Mutex<Config>, http: reqwest::Client, steam: tokio::sync::Mutex<Option<Arc<Steam>>>, owns: Mutex<bool>, login: tokio::sync::Mutex<Option<Option<Credentials>>>, busy: Mutex<Vec<String>>, /** Wallpapers wait for an answer, because opening them crashed last time. */ held: std::sync::atomic::AtomicBool }
 
 impl App {
     pub fn new(data: PathBuf) -> anyhow::Result<Self> {
@@ -28,7 +28,7 @@ impl App {
         let mut config: Config = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         config.playback.settle();
         let http = reqwest::Client::builder().user_agent("Driftpane/0.1").connect_timeout(std::time::Duration::from_secs(10)).build()?;
-        Ok(Self { data, config: Mutex::new(config), http, steam: Default::default(), owns: Mutex::new(false), login: Default::default(), busy: Default::default(), held: Default::default() })
+        Ok(Self { data, update: Default::default(), config: Mutex::new(config), http, steam: Default::default(), owns: Mutex::new(false), login: Default::default(), busy: Default::default(), held: Default::default() })
     }
     /// The engine's shared shaders and textures, fetched from the user's own copy on Steam.
     fn engine(&self) -> PathBuf { self.data.join("engine/assets") }
@@ -154,6 +154,24 @@ pub struct About { version: String, system: String, data: PathBuf, engine: Optio
 pub fn about(app: AppHandle, st: State<'_, App>) -> About {
     let e = st.engine();
     About { version: app.package_info().version.to_string(), system: objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersionString().to_string(), data: st.data.clone(), engine: e.exists().then_some(e) }
+}
+/// Looks for a newer Driftpane on GitHub.
+#[tauri::command]
+pub async fn update_check(app: AppHandle, st: State<'_, App>) -> Res<Option<Update>> { update::check(&st.http, &app.package_info().version).await.map_err(msg) }
+/// Downloads it, reporting how much has arrived.
+#[tauri::command]
+pub async fn update_get(app: AppHandle, st: State<'_, App>) -> Res<()> {
+    let u = update::check(&st.http, &app.package_info().version).await.map_err(msg)?.ok_or("Driftpane is up to date")?;
+    let last = Mutex::new(0);
+    let file = update::fetch(&st.http, &u, &st.data.join("updates"), |done, total| { let mut l = last.lock().unwrap(); if done == total || done - *l > total / 100 { *l = done; let _ = app.emit("update", (done, total)); } }).await.map_err(msg)?;
+    *st.update.lock().unwrap() = Some(file); Ok(())
+}
+/// Opens the downloaded disk image and quits, because Finder can't replace an app that is running.
+#[tauri::command]
+pub fn update_open(app: AppHandle, st: State<'_, App>) -> Res<()> {
+    let file = st.update.lock().unwrap().clone().ok_or("Download the update first")?;
+    if !std::process::Command::new("/usr/bin/open").arg(file).status().map_err(msg)?.success() { return Err("The update could not be opened".into()) }
+    app.exit(0); Ok(())
 }
 #[tauri::command]
 pub fn open_data(st: State<'_, App>) -> Res<()> { std::process::Command::new("/usr/bin/open").arg(&st.data).spawn().map_err(msg)?; Ok(()) }

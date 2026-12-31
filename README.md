@@ -17,6 +17,8 @@ The app is signed only for local use. After a rebuild, macOS may ask again befor
 
 Change `version` in `Cargo.toml` and push to `main`. GitHub then builds the app and adds it to Releases as a disk image (`.dmg`), tagged `v` plus that version; a version that's already released is skipped. Versions with a dash, such as `0.2.0-beta.1`, are marked as pre-releases.
 
+Driftpane looks for a newer release when it starts and offers to download it; the **Update** button at the top left does the same at any time. The download is checked against the checksum GitHub lists, then opened for you to drag to Applications.
+
 To install, open the disk image and drag Driftpane to Applications. Release builds are for Macs with Apple silicon and aren't notarized by Apple, so macOS blocks the first launch. To allow it, open System Settings → Privacy & Security and choose **Open Anyway**.
 
 ## Linking Steam
