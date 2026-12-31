@@ -5,7 +5,7 @@
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "label": "main", "create": false, "title": "Driftpane", "width": 1240, "height": 800, "minWidth": 900, "minHeight": 580 }],
+    "windows": [{ "label": "main", "create": false, "title": "Driftpane", "titleBarStyle": "Overlay", "hiddenTitle": true, "width": 1240, "height": 800, "minWidth": 900, "minHeight": 580 }],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: asset: http://asset.localhost https://*.steamusercontent.com https://steamuserimages-a.akamaihd.net; style-src 'self' 'unsafe-inline'",
       "assetProtocol": { "enable": true, "scope": ["$APPDATA/library/**"] }
