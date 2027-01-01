@@ -45,14 +45,16 @@ fn quiet_typing() {
 }
 
 fn main() {
+    let updated = app::take_over();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![app::snapshot, app::linked, app::apply, app::clear, app::set_playback, app::set_properties, app::set_favorite, app::import,
-            app::link_begin, app::link_poll, app::unlink, app::account, app::browse, app::subscribe, app::download, app::engine_assets, app::set_playlist, app::next, app::remove, app::programs, app::at_login, app::set_at_login, app::try_saver, app::set_preset, app::set_look, app::set_key, app::resume, app::ready, app::rest, app::reset, app::about, app::update_check, app::update_get, app::update_open, app::open_data, app::open_page, app::save_playlist, app::creator, app::edit_open, app::edit_picture, app::edit_still, app::edit_save])
-        .setup(|a| {
+            app::link_begin, app::link_poll, app::unlink, app::account, app::browse, app::subscribe, app::download, app::engine_assets, app::set_playlist, app::next, app::remove, app::programs, app::at_login, app::set_at_login, app::try_saver, app::set_preset, app::set_look, app::set_key, app::resume, app::ready, app::rest, app::reset, app::about, app::update_check, app::update_get, app::update_install, app::update_open, app::open_data, app::open_page, app::save_playlist, app::creator, app::edit_open, app::edit_picture, app::edit_still, app::edit_save])
+        .setup(move |a| {
             quiet_typing();
             a.manage(app::App::new(a.path().app_data_dir()?)?);
+            if updated { a.state::<app::App>().tidy() }
             // At login only wallpapers and the menu bar item appear, with no window or Dock icon until asked for.
             let hidden = desk::opened_at_login();
             if hidden { a.set_activation_policy(tauri::ActivationPolicy::Accessory) } else { show(a.handle()) }

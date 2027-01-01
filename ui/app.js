@@ -109,11 +109,11 @@ function ask(title, box, word, act, after = details, no = 'Cancel') {
   if (box.tagName === 'INPUT') box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
   d.onclose = null; d.showModal();
 }
-// --- Updates: U.found is a newer version on GitHub, U.share how much of it has arrived, U.ready whether it can be installed.
+// --- Updates: U.found is a newer version on GitHub, U.share how much of it has arrived, U.ready whether it can be installed, U.step what is going on after that.
 const U = { found: null, share: null, ready: false, run: 0, at: 0 };
 function updateButton() {
-  const b = $('#update'); b.classList.toggle('new', !!U.found); b.disabled = U.share != null;
-  b.textContent = U.share != null ? `Downloading ${U.share}%` : U.ready ? 'Install update' : U.found ? `Update to ${U.found.version}` : 'Update';
+  const b = $('#update'); b.classList.toggle('new', !!U.found); b.disabled = U.share != null || U.step;
+  b.textContent = U.step ? 'Installing…' : U.share != null ? `Downloading ${U.share}%` : U.ready ? 'Restart to update' : U.found ? `Update to ${U.found.version}` : 'Update';
   b.title = U.found ? '' : 'Look for a new version';
 }
 // Waits for its turn when another dialog is open.
@@ -121,7 +121,7 @@ const whenFree = act => { const d = $('#link'); if (d.open) d.addEventListener('
 async function lookForUpdate(asked) {
   U.at = Date.now();
   let found; try { found = await invoke('update_check'); } catch (e) { if (asked) toast(`Could not look for updates: ${e}`); return; }
-  if (U.share != null) return;
+  if (U.share != null || U.step) return;
   if (found?.version !== U.found?.version) U.ready = false;
   U.found = found; updateButton();
   if (!found) { if (asked) toast('Driftpane is up to date'); return; }
@@ -129,13 +129,22 @@ async function lookForUpdate(asked) {
   const told = `${U.run} ${found.version}`;
   if (asked || localStorage.told !== told) { localStorage.told = told; whenFree(offerUpdate); }
 }
-function offerUpdate() { ask('Update available', el('p', {}, `Driftpane ${U.found.version} is out. You have ${U.now}. The download is ${mb(U.found.size)}.`), 'Download', async () => { getUpdate(); }, () => {}, 'Later'); }
+function offerUpdate() { ask('Update available', el('p', {}, `Driftpane ${U.found.version} is out. You have ${U.now}. The download is ${mb(U.found.size)}. Driftpane installs it and opens again by itself.`), 'Update', async () => { getUpdate(); }, () => {}, 'Later'); }
 async function getUpdate() {
   if (U.share != null) return; U.share = 0; updateButton();
   try { await invoke('update_get'); U.ready = true; } catch (e) { toast(`The update could not be downloaded: ${e}`); }
-  U.share = null; updateButton(); if (U.ready) whenFree(installUpdate);
+  U.share = null; updateButton(); if (!U.ready) return;
+  // Restarting would stop these, so it waits for an answer.
+  if (S.edit || unsaved() || Object.keys(S.busy).length) whenFree(offerRestart); else installUpdate();
 }
-function installUpdate() { ask('Update downloaded', el('p', {}, 'Driftpane will quit and the update will open. Drag Driftpane onto Applications and choose Replace, then open it again.'), 'Quit and install', () => call('update_open'), () => {}, 'Later'); }
+function offerRestart() { ask('Ready to update', el('p', {}, 'Driftpane closes for a moment and opens again. Changes you haven’t saved are lost, and wallpaper downloads stop.'), 'Restart now', async () => { installUpdate(); }, () => {}, 'Later'); }
+async function installUpdate() {
+  if (U.step) return; U.step = true; updateButton();
+  // On success Driftpane quits before this returns.
+  try { await invoke('update_install'); } catch (e) { U.step = false; updateButton(); whenFree(() => byHand(e)); }
+}
+// When Driftpane can't replace itself, for instance because it runs from the disk image.
+function byHand(e) { ask('Install the update yourself', el('p', {}, `Driftpane couldn’t replace itself: ${e}. It can open the update instead: drag Driftpane onto Applications, choose Replace, then open it again.`), 'Quit and open it', () => call('update_open'), () => {}, 'Later'); }
 // --- Editor: changes a scene's own layers. S.edit is the scene that is open, saved or not.
 const val = v => v && typeof v === 'object' && 'value' in v ? v.value : v;
 const put = (o, k, v) => { if (o[k] && typeof o[k] === 'object' && 'value' in o[k]) o[k].value = v; else o[k] = v; };
@@ -535,11 +544,11 @@ $('#sort').onchange = () => S.view === 'library' ? library() : search(1);
 $('#create').onclick = async () => { const p = await window.__TAURI__.dialog.open(PICTURES); if (p) openEditor({ picture: p }); };
 $('#import').onclick = async () => { const p = await window.__TAURI__.dialog.open({ filters: [{ name: 'Wallpapers', extensions: ['mp4', 'mov', 'm4v', 'webm', 'html', 'htm'] }] }); if (p) { S.sel = await call('import', { path: p }); refresh(); } };
 listen('progress', e => { S.busy[e.payload.id] = e.payload; const c = document.querySelector(`.card[data-id="${CSS.escape(e.payload.id)}"] em`); if (c) { c.hidden = false; c.className = ''; c.textContent = percent(e.payload); } if (S.sel?.id === e.payload.id) details(); }); listen('displays', refresh); listen('notice', e => toast(e.payload)); listen('engine', e => { const b = $('#engine'); if (b) b.textContent = `${mb(e.payload[0])} of ${mb(e.payload[1])}`; });
-$('#update').onclick = () => U.ready ? installUpdate() : U.found ? offerUpdate() : lookForUpdate(true);
+$('#update').onclick = () => U.ready ? (S.edit || unsaved() || Object.keys(S.busy).length ? offerRestart() : installUpdate()) : U.found ? offerUpdate() : lookForUpdate(true);
 listen('update', e => { U.share = Math.floor(e.payload[0] / e.payload[1] * 100); updateButton(); });
 // The window has been closed for a while. It can go, unless that would lose something.
 const unsaved = () => S.was && JSON.stringify(S.was) !== JSON.stringify(S.config.playback);
-listen('rest', () => { if (!S.edit && !unsaved() && U.share == null && !$('#link').open) invoke('rest'); });
+listen('rest', () => { if (!S.edit && !unsaved() && U.share == null && !U.step && !$('#link').open) invoke('rest'); });
 // Driftpane can run for days without its window, so opening it again looks again, at most once an hour.
 addEventListener('focus', () => { if (U.now && Date.now() - U.at > 36e5) lookForUpdate(); });
 // Runs once the page has been drawn. A hidden window draws nothing, so don't wait for long.

@@ -46,7 +46,7 @@ You need a Mac with Apple silicon (M1 or newer) and macOS 14.2 or later.
 2. Open Driftpane. macOS blocks it the first time, because the app isn't notarized by Apple.
 3. To allow it, open **System Settings → Privacy & Security** and choose **Open Anyway**.
 
-Driftpane looks for a new version when it starts and offers to download it. You can also check with the **Update** button at the top right.
+Driftpane looks for a new version when it starts. Choose **Update** and it installs the new version and opens again by itself. You can also check with the **Update** button at the top right.
 
 Closing the window keeps your wallpapers running. Open or quit Driftpane from its icon in the menu bar.
 
@@ -97,7 +97,7 @@ Run the tests with `cargo test`. Some are skipped by default because they need t
 
 Change `version` in `Cargo.toml` and push to `main`. GitHub then builds the app and adds it to Releases as a disk image (`.dmg`), tagged `v` plus that version. A version that's already released is skipped. Versions with a dash, such as `0.2.0-beta.1`, are marked as pre-releases.
 
-The app checks each update against the checksum GitHub lists, then opens it for you to drag to Applications.
+The app checks each update against the checksum GitHub lists, swaps itself for the new version and opens it. The old version hands the Steam sign-in to the new one, because macOS would otherwise ask for a password after every update. If the new version doesn't start within 30 seconds, the old one goes back. If the app can't replace itself, it opens the disk image for you to drag to Applications.
 
 ## Steam
 

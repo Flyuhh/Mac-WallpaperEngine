@@ -2,7 +2,8 @@
 //!
 //! macOS ties an item to the build that made it. Any other build makes it ask twice at every launch, once for the app and
 //! once for that exact build, and can't delete the item either. So a new build saves the sign-in as an item of its own, in
-//! the next numbered place, and blanks the old one. After that macOS stays quiet until the next build.
+//! the next numbered place, and blanks the old one. After that macOS stays quiet until the next build. An update from
+//! inside the app avoids even that: the old build hands the sign-in to the new one (see `update.rs`).
 use security_framework::{base::Result, os::macos::keychain::SecKeychain, passwords::{delete_generic_password, get_generic_password, set_generic_password}};
 
 const MISSING: i32 = -25300;
@@ -20,15 +21,18 @@ pub fn read(service: &str, place: u32) -> Option<(Vec<u8>, u32)> {
     let place = write(service, place, &b).unwrap_or_else(|e| { eprintln!("saving the sign-in again: {e}"); place });
     Some((b, place))
 }
-/// Saves in the first place from `old` on that this build owns or that is free, and gives that place.
+/// Saves in the first place from `old` on that this build owns or that is free, without asking the user anything.
+pub fn claim(service: &str, old: u32, secret: &[u8]) -> Option<u32> {
+    let old = old.max(1);
+    (old..old + 100).filter(|&p| quietly(service, p).map_or_else(|e| e.code() == MISSING, |_| true)).find(|&p| {
+        let Ok(_quiet) = SecKeychain::disable_user_interaction() else { return false };
+        set_generic_password(service, &name(p), secret).is_ok() && get_generic_password(service, &name(p)).is_ok_and(|b| b == secret)
+    })
+}
+/// Saves the sign-in and gives its place. The old copy only goes once the new one is known to be readable.
 pub fn write(service: &str, old: u32, secret: &[u8]) -> Result<u32> {
     let old = old.max(1);
-    for place in old..old + 100 {
-        if quietly(service, place).is_err_and(|e| e.code() != MISSING) { continue }
-        set_generic_password(service, &name(place), secret)?;
-        // The old copy only goes once the new one is known to be readable.
-        if quietly(service, place).is_ok_and(|b| b == secret) { if place != old { let _ = erase(service, old); } return Ok(place) }
-    }
+    if let Some(place) = claim(service, old, secret) { if place != old { let _ = erase(service, old); } return Ok(place) }
     set_generic_password(service, &name(old), secret).map(|_| old)
 }
 /// Deletes the sign-in, or blanks it when it belongs to another build.

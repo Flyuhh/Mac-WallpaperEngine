@@ -30,6 +30,8 @@ impl App {
         let http = reqwest::Client::builder().user_agent("Driftpane/0.1").connect_timeout(std::time::Duration::from_secs(10)).build()?;
         Ok(Self { data, update: Default::default(), config: Mutex::new(config), http, steam: Default::default(), owns: Mutex::new(false), login: Default::default(), busy: Default::default(), held: Default::default(), begun: Default::default() })
     }
+    /// Removes the download once its version is running.
+    pub fn tidy(&self) { let _ = std::fs::remove_dir_all(self.data.join("updates")); }
     /// The engine's shared shaders and textures, fetched from the user's own copy on Steam.
     fn engine(&self) -> PathBuf { self.data.join("engine/assets") }
     fn library(&self) -> PathBuf { self.data.join("library") }
@@ -194,6 +196,24 @@ pub async fn update_get(app: AppHandle, st: State<'_, App>) -> Res<()> {
     let file = update::fetch(&st.http, &u, &st.data.join("updates"), |done, total| { let mut l = last.lock().unwrap(); if done == total || done - *l > total / 100 { *l = done; let _ = app.emit("update", (done, total)); } }).await.map_err(msg)?;
     *st.update.lock().unwrap() = Some(file); Ok(())
 }
+/// Installs the downloaded version, opens it and quits. Gives an error and changes nothing if that isn't possible.
+#[tauri::command]
+pub async fn update_install(app: AppHandle, st: State<'_, App>) -> Res<()> {
+    let image = st.update.lock().unwrap().clone().ok_or("Download the update first")?;
+    let version = image.file_stem().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("Driftpane-")).ok_or("Download the update first")?.to_string();
+    let here = update::installed().map_err(msg)?;
+    let login = st.credentials().await;
+    let give = update::Handover { secret: login.map(|c| serde_json::to_vec(&c)).transpose().map_err(msg)?, place: st.config.lock().unwrap().place.unwrap_or(1) };
+    let (old, id) = (give.place, app.config().identifier.clone());
+    let (line, place) = tokio::task::spawn_blocking(move || update::install(&image, &here, &id, &version, &give)).await.map_err(msg)?.map_err(msg)?;
+    // The new version has its own copy now, so this one can go.
+    if let Some(new) = place { if st.save(|c| c.place = Some(new)).is_ok() && new != old { let _ = crate::vault::erase(KEYCHAIN, old); } }
+    // Closes when this process ends, which tells the new version to carry on.
+    std::mem::forget(line);
+    app.exit(0); Ok(())
+}
+/// Takes over from an older version, if one has just installed this one.
+pub fn take_over() -> bool { update::take_over(|place, secret| crate::vault::claim(KEYCHAIN, place, secret)) }
 /// Opens the downloaded disk image and quits, because Finder can't replace an app that is running.
 #[tauri::command]
 pub fn update_open(app: AppHandle, st: State<'_, App>) -> Res<()> {

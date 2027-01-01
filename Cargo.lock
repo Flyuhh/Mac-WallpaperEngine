@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "driftpane"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes",
  "anyhow",
@@ -946,6 +946,7 @@ dependencies = [
  "glow",
  "glslang",
  "image",
+ "libc",
  "lz4_flex",
  "lzma-rs",
  "objc2",
