@@ -110,7 +110,7 @@ function ask(title, box, word, act, after = details, no = 'Cancel') {
   d.onclose = null; d.showModal();
 }
 // --- Updates: U.found is a newer version on GitHub, U.share how much of it has arrived, U.ready whether it can be installed.
-const U = { found: null, share: null, ready: false, told: '', at: 0 };
+const U = { found: null, share: null, ready: false, run: 0, at: 0 };
 function updateButton() {
   const b = $('#update'); b.classList.toggle('new', !!U.found); b.disabled = U.share != null;
   b.textContent = U.share != null ? `Downloading ${U.share}%` : U.ready ? 'Install update' : U.found ? `Update to ${U.found.version}` : 'Update';
@@ -125,8 +125,9 @@ async function lookForUpdate(asked) {
   if (found?.version !== U.found?.version) U.ready = false;
   U.found = found; updateButton();
   if (!found) { if (asked) toast('Driftpane is up to date'); return; }
-  // Once for every version each time Driftpane runs; the button stays.
-  if (asked || U.told !== found.version) { U.told = found.version; whenFree(offerUpdate); }
+  // Once for every version each time Driftpane runs, even if the window is made anew; the button stays.
+  const told = `${U.run} ${found.version}`;
+  if (asked || localStorage.told !== told) { localStorage.told = told; whenFree(offerUpdate); }
 }
 function offerUpdate() { ask('Update available', el('p', {}, `Driftpane ${U.found.version} is out. You have ${U.now}. The download is ${mb(U.found.size)}.`), 'Download', async () => { getUpdate(); }, () => {}, 'Later'); }
 async function getUpdate() {
@@ -536,6 +537,11 @@ $('#import').onclick = async () => { const p = await window.__TAURI__.dialog.ope
 listen('progress', e => { S.busy[e.payload.id] = e.payload; const c = document.querySelector(`.card[data-id="${CSS.escape(e.payload.id)}"] em`); if (c) { c.hidden = false; c.className = ''; c.textContent = percent(e.payload); } if (S.sel?.id === e.payload.id) details(); }); listen('displays', refresh); listen('notice', e => toast(e.payload)); listen('engine', e => { const b = $('#engine'); if (b) b.textContent = `${mb(e.payload[0])} of ${mb(e.payload[1])}`; });
 $('#update').onclick = () => U.ready ? installUpdate() : U.found ? offerUpdate() : lookForUpdate(true);
 listen('update', e => { U.share = Math.floor(e.payload[0] / e.payload[1] * 100); updateButton(); });
+// The window has been closed for a while. It can go, unless that would lose something.
+const unsaved = () => S.was && JSON.stringify(S.was) !== JSON.stringify(S.config.playback);
+listen('rest', () => { if (!S.edit && !unsaved() && U.share == null && !$('#link').open) invoke('rest'); });
 // Driftpane can run for days without its window, so opening it again looks again, at most once an hour.
 addEventListener('focus', () => { if (U.now && Date.now() - U.at > 36e5) lookForUpdate(); });
-setView_init(); async function setView_init() { $('#sort').replaceChildren(...SORTS.library.map(([k, t]) => el('option', { value: k }, t))); updateButton(); await refresh(); loadAccount(); const a = await invoke('about'); U.now = a.version; $('#version-now').textContent = a.version; lookForUpdate(); }
+// Runs once the page has been drawn. A hidden window draws nothing, so don't wait for long.
+function drawn(act) { let done = false; const go = () => { if (!done) { done = true; act(); } }; requestAnimationFrame(() => requestAnimationFrame(go)); setTimeout(go, 300); }
+setView_init(); async function setView_init() { $('#sort').replaceChildren(...SORTS.library.map(([k, t]) => el('option', { value: k }, t))); updateButton(); await refresh(); drawn(() => invoke('ready').catch(() => {})); loadAccount(); const a = await invoke('about'); U.now = a.version; U.run = a.run; $('#version-now').textContent = a.version; lookForUpdate(); }

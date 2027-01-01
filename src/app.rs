@@ -20,7 +20,7 @@ pub struct Playlist { pub items: Vec<String>, pub minutes: u32, pub shuffle: boo
 #[serde(default)]
 pub struct Config { pub playlist: Playlist, /** Playlists kept under a name. */ pub playlists: BTreeMap<String, Playlist>, pub assigned: BTreeMap<String, String>, pub properties: HashMap<String, Map<String, Value>>, pub playback: Playback, /** Keyboard shortcuts that work in every app, by what they do. */ pub keys: BTreeMap<String, String>, pub favorites: Vec<String>, /** Named sets of properties, for each wallpaper. */ pub presets: HashMap<String, BTreeMap<String, Map<String, Value>>>, /** Where the Keychain keeps the Steam sign-in; 0 after unlinking. */ pub place: Option<u32> }
 
-pub struct App { data: PathBuf, /** A newer version that has been downloaded. */ update: Mutex<Option<PathBuf>>, config: Mutex<Config>, http: reqwest::Client, steam: tokio::sync::Mutex<Option<Arc<Steam>>>, owns: Mutex<bool>, login: tokio::sync::Mutex<Option<Option<Credentials>>>, busy: Mutex<Vec<String>>, /** Wallpapers wait for an answer, because opening them crashed last time. */ held: std::sync::atomic::AtomicBool }
+pub struct App { data: PathBuf, /** A newer version that has been downloaded. */ update: Mutex<Option<PathBuf>>, config: Mutex<Config>, http: reqwest::Client, steam: tokio::sync::Mutex<Option<Arc<Steam>>>, owns: Mutex<bool>, login: tokio::sync::Mutex<Option<Option<Credentials>>>, busy: Mutex<Vec<String>>, /** Wallpapers wait for an answer, because opening them crashed last time. */ held: std::sync::atomic::AtomicBool, /** The saved wallpapers have had their turn to open. */ begun: std::sync::atomic::AtomicBool }
 
 impl App {
     pub fn new(data: PathBuf) -> anyhow::Result<Self> {
@@ -28,7 +28,7 @@ impl App {
         let mut config: Config = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         config.playback.settle();
         let http = reqwest::Client::builder().user_agent("Driftpane/0.1").connect_timeout(std::time::Duration::from_secs(10)).build()?;
-        Ok(Self { data, update: Default::default(), config: Mutex::new(config), http, steam: Default::default(), owns: Mutex::new(false), login: Default::default(), busy: Default::default(), held: Default::default() })
+        Ok(Self { data, update: Default::default(), config: Mutex::new(config), http, steam: Default::default(), owns: Mutex::new(false), login: Default::default(), busy: Default::default(), held: Default::default(), begun: Default::default() })
     }
     /// The engine's shared shaders and textures, fetched from the user's own copy on Steam.
     fn engine(&self) -> PathBuf { self.data.join("engine/assets") }
@@ -75,7 +75,7 @@ async fn stage<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&mut Stage, Ma
 
 pub fn restore(app: &AppHandle) {
     let (st, mtm) = (app.state::<App>(), MainThreadMarker::new().expect("main thread"));
-    st.held.store(false, Relaxed);
+    st.held.store(false, Relaxed); st.begun.store(true, Relaxed);
     let c = st.config.lock().unwrap().clone();
     let live: Vec<_> = player::displays(mtm).into_iter().map(|d| d.id).collect();
     STAGE.with(|s| {
@@ -86,20 +86,48 @@ pub fn restore(app: &AppHandle) {
         }
     });
 }
-/// Shows the saved wallpapers at launch, unless the last launch crashed while doing so.
-pub fn start(app: &AppHandle) {
+/// Shows the saved wallpapers at launch, unless the last launch crashed while doing so. With a window they wait until it has drawn.
+pub fn start(app: &AppHandle, window: bool) {
     let st = app.state::<App>();
     if st.config.lock().unwrap().playback.guard && st.note().exists() {
+        st.begun.store(true, Relaxed);
         let _ = std::fs::remove_file(st.note());
         // The window asks what to do as soon as it is ready.
         st.held.store(!st.config.lock().unwrap().assigned.is_empty(), Relaxed);
         return
     }
-    opening(app); restore(app);
+    if !window { return begin(app) }
+    // In case the window never says that it is ready.
+    let h = app.clone();
+    tauri::async_runtime::spawn(async move { tokio::time::sleep(std::time::Duration::from_secs(3)).await; let _ = begun(&h).await; });
 }
+/// True only the first time.
+fn first(done: &std::sync::atomic::AtomicBool) -> bool { !done.swap(true, Relaxed) }
+/// Opens the saved wallpapers, unless that has happened already or they are held back.
+fn begin(app: &AppHandle) { if first(&app.state::<App>().begun) { opening(app); restore(app) } }
+/// Makes sure that the saved wallpapers have had their turn, so that a change made now isn't undone by them later.
+async fn begun(app: &AppHandle) -> Res<()> {
+    if app.state::<App>().begun.load(Relaxed) { return Ok(()) }
+    let (h, (tx, rx)) = (app.clone(), tokio::sync::oneshot::channel());
+    app.run_on_main_thread(move || { begin(&h); let _ = tx.send(()); }).map_err(msg)?;
+    rx.await.map_err(msg)
+}
+/// The window has drawn its first page.
+#[tauri::command]
+pub async fn ready(app: AppHandle) -> Res<()> { begun(&app).await }
 /// Opens the wallpapers that were held back.
 #[tauri::command]
 pub async fn resume(app: AppHandle) -> Res<()> { let h = app.clone(); app.run_on_main_thread(move || { opening(&h); restore(&h); let _ = h.emit("displays", ()); }).map_err(msg) }
+/// A window may go once it is closed and nothing is being downloaded for it.
+fn may_rest(visible: bool, busy: &[String]) -> bool { !visible && busy.is_empty() }
+/// Lets go of the closed window and its memory. Opening Driftpane makes a new one.
+#[tauri::command]
+pub async fn rest(app: AppHandle) -> Res<()> {
+    let h = app.clone();
+    app.run_on_main_thread(move || if let Some(w) = h.get_webview_window("main") {
+        if may_rest(w.is_visible().unwrap_or(true), &h.state::<App>().busy.lock().unwrap()) { let _ = w.destroy(); }
+    }).map_err(msg)
+}
 /// Leaves the note for a few seconds, which is when a wallpaper that can't run would crash.
 fn opening(app: &AppHandle) {
     let note = app.state::<App>().note();
@@ -149,11 +177,11 @@ pub async fn reset(app: AppHandle, st: State<'_, App>) -> Res<Config> {
     set_playback(app.clone(), st, Playback { looks, ..Default::default() }).await
 }
 #[derive(Serialize)]
-pub struct About { version: String, system: String, data: PathBuf, engine: Option<PathBuf> }
+pub struct About { /** Differs every time Driftpane starts. */ run: u32, version: String, system: String, data: PathBuf, engine: Option<PathBuf> }
 #[tauri::command]
 pub fn about(app: AppHandle, st: State<'_, App>) -> About {
     let e = st.engine();
-    About { version: app.package_info().version.to_string(), system: objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersionString().to_string(), data: st.data.clone(), engine: e.exists().then_some(e) }
+    About { run: std::process::id(), version: app.package_info().version.to_string(), system: objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersionString().to_string(), data: st.data.clone(), engine: e.exists().then_some(e) }
 }
 /// Looks for a newer Driftpane on GitHub.
 #[tauri::command]
@@ -237,7 +265,16 @@ pub fn next(app: AppHandle) -> Res<()> { let h = app.clone(); app.run_on_main_th
 
 #[cfg(test)]
 mod tests {
-    use super::{forget, next_index, Config};
+    use super::{first, forget, may_rest, next_index, Config};
+    #[test] fn only_an_idle_closed_window_goes() {
+        assert!(may_rest(false, &[]));
+        assert!(!may_rest(true, &[]) && !may_rest(false, &["engine".into()]));
+    }
+    #[test] fn wallpapers_open_once() {
+        let done = Default::default(); assert!(first(&done) && !first(&done) && !first(&done));
+        // Held back after a crash: nothing but an answer may open them.
+        assert!(!first(&true.into()));
+    }
     #[test] fn removed_wallpapers_leave_no_trace() {
         let mut c = Config::default();
         c.assigned.insert("1".into(), "a".into()); c.assigned.insert("2".into(), "b".into()); c.playlist.items = vec!["a".into(), "b".into()]; c.playlist.on = true; c.favorites = vec!["a".into(), "b".into()]; c.properties.insert("a".into(), Default::default()); c.playlists.insert("evening".into(), c.playlist.clone());
@@ -312,6 +349,7 @@ pub async fn snapshot(app: AppHandle, st: State<'_, App>) -> Res<Snapshot> {
 }
 #[tauri::command]
 pub async fn apply(app: AppHandle, st: State<'_, App>, id: String, displays: Vec<String>) -> Res<Config> {
+    begun(&app).await?;
     let w = st.find(&id)?;
     let c = st.config.lock().unwrap().clone();
     let (targets, engine) = (displays.clone(), st.engine());
@@ -323,12 +361,14 @@ pub async fn apply(app: AppHandle, st: State<'_, App>, id: String, displays: Vec
 }
 #[tauri::command]
 pub async fn clear(app: AppHandle, st: State<'_, App>, display: String) -> Res<Config> {
+    begun(&app).await?;
     let d = display.clone();
     stage(&app, move |s, _| s.remove(&d)).await?;
     st.save(|c| { c.assigned.remove(&display); })
 }
 #[tauri::command]
 pub async fn set_playback(app: AppHandle, st: State<'_, App>, playback: Playback) -> Res<Config> {
+    begun(&app).await?;
     let p = playback.clone();
     let before = st.config.lock().unwrap().playback.quality();
     stage(&app, move |s, _| s.playback(&p)).await?;

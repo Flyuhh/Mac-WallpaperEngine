@@ -219,6 +219,15 @@ unsafe fn shade_room(gl: &glow::Context, tex: glow::Texture, views: i32, shade: 
 struct Tex { format: u32, id: glow::Texture, w: f32, h: f32, frames: Vec<Frame>, pages: Vec<glow::Texture>, page_size: [f32; 2] }
 #[derive(Clone, Copy)]
 struct Target { fbo: glow::Framebuffer, tex: glow::Texture, w: i32, h: i32 }
+/// A surface for a copy of the picture so far, made the first time a layer needs it.
+struct Spare { made: std::cell::OnceCell<Target>, like: Target, format: &'static str }
+impl Spare {
+    /// Making it changes which framebuffer and texture are bound, so ask for it before binding anything.
+    fn get(&self, gl: &glow::Context) -> Target {
+        // The frame has the same size and format, so this can only fail when memory runs out. Then layers read the frame itself.
+        *self.made.get_or_init(|| surface(gl, self.like.w, self.like.h, self.format).unwrap_or(self.like))
+    }
+}
 enum Input { Tex(Tex), Previous, Named(String), /** Another layer's finished image. */ Layer(i64) }
 struct Pass { program: Program, values: HashMap<String, Vec<f32>>, inputs: Vec<(usize, Input)>, target: Option<String> }
 /// One stage of an effect: a shader, or an exchange between two of its buffers.
@@ -291,7 +300,7 @@ pub struct Sound { pub data: Vec<u8>, pub volume: f32, pub repeat: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Quality { /** Lets scenes made for it go brighter than white. */ pub hdr: bool, /** Samples per dot for smooth edges; 0 or 1 for none. */ pub samples: i32, /** Large textures at half their size. */ pub half: bool, /** Width of a shadow picture; 0 for no shadows. */ pub shade: i32, /** Shadows blur with distance. */ pub soft: bool, /** Directions to look in for corners that light hardly reaches; 0 for none. */ pub around: i32, pub mirrors: bool }
 impl Default for Quality { fn default() -> Self { Self { hdr: false, samples: 0, half: false, shade: 1024, soft: false, around: 0, mirrors: true } } }
-pub struct Scene { quality: Quality, /** Where layers are drawn first when edges are smoothed. */ multi: Option<Target>, shake: Option<Shake>, /** Presses (true) and releases on the bare desktop, waiting for the next frame. */ pub buttons: Vec<bool>, /** What the Mac is playing right now. */ pub sound: Levels, /** The current song, and whether wallpapers may know it. */ pub song: (crate::media::Song, bool), told: Option<(u64, u64, bool)>, /** Kept only when scripts can add layers. */ kit: Option<Box<(Assets, Map<String, Value>)>>, loaded: HashMap<(String, bool), Tex>, camera: Camera, lights: Vec<Light>, lit: Option<Lit>, /** The light that is everywhere: from above, and from below. */ fog: [Fog; 2], bloom: Option<Bloom>, /** Whether to draw the scene's glow. */ pub glows: bool, /** Whether to mirror the picture, and how to change its colours. */ pub flip: bool, pub colors: crate::look::Colors, last_pass: (shader_simple::Simple, [glow::UniformLocation; 2]), /** Where the finished picture goes: the window, unless a test wants it. */ screen: Option<glow::Framebuffer>, ambient: [[f32; 3]; 2], cursor: [f32; 2], scripts: Option<Scripts>, dynamic: bool, nodes: HashMap<i64, Node>, /** Path layers. */ paths: HashMap<i64, Route>, /** The path and the picture that each particle layer is tied to. */ ties: HashMap<i64, [Option<i64>; 2]>, /** Solid places on those pictures, from −1 to 1. */ solid: HashMap<i64, Vec<[f32; 2]>>, feeds: HashSet<i64>, outputs: HashMap<i64, (glow::Texture, f32, f32)>, clips: Vec<(glow::Texture, Clip)>, pub sounds: Vec<Sound>, gl: glow::Context, simple: shader_simple::Simple, mixers: HashMap<i64, shader_simple::Simple>, w: f32, h: f32, clear: [f32; 4], layers: Vec<Layer>, blank: glow::Texture, /** The corner list for squares, and a second one refilled for each puppet. */ flat: glow::VertexArray, bent: (glow::VertexArray, glow::Buffer, glow::Buffer), frame: Target, copy: Target, start: Instant, last: f32, parallax: f32, easing: f32, smooth: [f32; 2], pub skipped: Vec<String> }
+pub struct Scene { quality: Quality, /** Where layers are drawn first when edges are smoothed. */ multi: Option<Target>, shake: Option<Shake>, /** Presses (true) and releases on the bare desktop, waiting for the next frame. */ pub buttons: Vec<bool>, /** What the Mac is playing right now. */ pub sound: Levels, /** The current song, and whether wallpapers may know it. */ pub song: (crate::media::Song, bool), told: Option<(u64, u64, bool)>, /** Kept only when scripts can add layers. */ kit: Option<Box<(Assets, Map<String, Value>)>>, loaded: HashMap<(String, bool), Tex>, camera: Camera, lights: Vec<Light>, lit: Option<Lit>, /** The light that is everywhere: from above, and from below. */ fog: [Fog; 2], bloom: Option<Bloom>, /** Whether to draw the scene's glow. */ pub glows: bool, /** Whether to mirror the picture, and how to change its colours. */ pub flip: bool, pub colors: crate::look::Colors, last_pass: (shader_simple::Simple, [glow::UniformLocation; 2]), /** Where the finished picture goes: the window, unless a test wants it. */ screen: Option<glow::Framebuffer>, ambient: [[f32; 3]; 2], cursor: [f32; 2], scripts: Option<Scripts>, dynamic: bool, nodes: HashMap<i64, Node>, /** Path layers. */ paths: HashMap<i64, Route>, /** The path and the picture that each particle layer is tied to. */ ties: HashMap<i64, [Option<i64>; 2]>, /** Solid places on those pictures, from −1 to 1. */ solid: HashMap<i64, Vec<[f32; 2]>>, feeds: HashSet<i64>, outputs: HashMap<i64, (glow::Texture, f32, f32)>, clips: Vec<(glow::Texture, Clip)>, pub sounds: Vec<Sound>, gl: glow::Context, simple: shader_simple::Simple, mixers: HashMap<i64, shader_simple::Simple>, w: f32, h: f32, clear: [f32; 4], layers: Vec<Layer>, blank: glow::Texture, /** The corner list for squares, and a second one refilled for each puppet. */ flat: glow::VertexArray, bent: (glow::VertexArray, glow::Buffer, glow::Buffer), frame: Target, copy: Spare, start: Instant, last: f32, parallax: f32, easing: f32, smooth: [f32; 2], pub skipped: Vec<String> }
 mod shader_simple { pub struct Simple { pub id: glow::Program, pub m: glow::UniformLocation, pub r: glow::UniformLocation, pub c: glow::UniformLocation, pub k: glow::UniformLocation, pub f: glow::UniformLocation } }
 
 const FEED: &str = "_rt_imageLayerComposite_";
@@ -315,6 +324,11 @@ fn resolve(v: &Value, props: &Map<String, Value>) -> Value {
             Some(x) => x, None => o["value"].clone() },
         _ => o["value"].clone(),
     }
+}
+/// Whether a picture is turned, or moves with the pointer far enough for one of its edges to be seen.
+fn slanted_or_loose(at: [f32; 3], size: [f32; 2], scale: [f32; 3], angle: f32, travel: [f32; 2], scene: [f32; 2]) -> bool {
+    let covers = (0..2).all(|i| { let half = (size[i] * scale[i] / 2.).abs(); at[i] - half + travel[i] <= 0. && at[i] + half - travel[i] >= scene[i] });
+    angle != 0. || travel != [0.; 2] && !covers
 }
 fn crop(fit: &str, sx: f32, sy: f32) -> (f32, f32) { match fit { "stretch" => (1., 1.), "contain" => (sx.min(sy) / sx, sx.min(sy) / sy), _ => (sx.max(sy) / sx, sx.max(sy) / sy) } }
 /// A unit quad (−1..1) placed in scene pixels, where y points up; output has the top row first.
@@ -381,8 +395,10 @@ impl Scene {
             let bloom = Bloom::read(&gl, g, props, w as i32, h as i32, hdr)?;
             // Without a glow nothing should pass white.
             let hdr = bloom.as_ref().is_some_and(|b| b.wide.is_some());
-            let (frame, copy) = (surface(&gl, w as i32, h as i32, if hdr { HDR } else { "" })?, surface(&gl, w as i32, h as i32, if hdr { HDR } else { "" })?);
-            let multi = smooth(&gl, &frame, quality.samples, if hdr { glow::RGBA16F } else { glow::RGBA8 });
+            let format = if hdr { HDR } else { "" };
+            let frame = surface(&gl, w as i32, h as i32, format)?;
+            let copy = Spare { made: Default::default(), like: frame, format };
+            let (multi, color) = smooth(&gl, &frame, quality.samples, if hdr { glow::RGBA16F } else { glow::RGBA8 }).unzip();
             let parallax = if resolve(&g["cameraparallax"], props).as_bool().unwrap_or(false) { num(&resolve(&g["cameraparallaxamount"], props), 0.5) * num(&resolve(&g["cameraparallaxmouseinfluence"], props), 0.5) } else { 0. };
             let last_pass = {
                 let (id, _) = super::shader::link(&gl, VERT, "#version 410 core\nin vec2 uv; out vec4 o; uniform sampler2D t; uniform mat3 turn; uniform vec3 add; void main(){ o=vec4(turn*texture(t,uv).rgb+add,1.); }")?;
@@ -412,8 +428,21 @@ impl Scene {
                 match s.layer(&assets, o, props) { Ok(Some(l)) => s.layers.push(l), Ok(None) => {}, Err(e) => s.skipped.push(format!("{name}: {e:#}")) }
             }
             if s.scripts.as_ref().is_some_and(|x| x.builds) { s.kit = Some(Box::new((assets, props.clone()))) }
+            if !s.jagged() {
+                if let Some(m) = s.multi.take() { s.gl.delete_framebuffer(m.fbo) }
+                if let Some(c) = color { s.gl.delete_renderbuffer(c) }
+            }
             Ok(s)
         }
+    }
+
+    /// Whether smoothing could show: anything but still, upright pictures may have slanted or moving edges.
+    fn jagged(&self) -> bool {
+        self.camera.deep || self.lit.is_some() || self.dynamic || self.scripts.is_some() || self.kit.is_some() || !self.ties.is_empty() || !self.paths.is_empty()
+            || self.layers.iter().any(|l| {
+                let travel = [0, 1].map(|i| (l.depth[i] * self.parallax * [self.w, self.h][i] * 0.05).abs());
+                l.puppet.is_some() || !matches!(l.source, Source::Tex(_) | Source::Below) || slanted_or_loose(l.origin, l.size, l.scale, l.angle, travel, [self.w, self.h])
+            })
     }
 
     /// Reads a particle system and the ones its particles set off. Also gives how many seconds it should already have run.
@@ -877,7 +906,7 @@ impl Scene {
                     let mut at = stand(&self.nodes, l.id);
                     if !self.camera.deep { at[12] += shift[0]; at[13] += shift[1] }
                     let m = model::mul(&self.camera.view, &at);
-                    if parts.iter().any(|p| p.finish.mirror[0] > 0.) { behind(gl, canvas, &self.copy) }
+                    if parts.iter().any(|p| p.finish.mirror[0] > 0.) { behind(gl, canvas, &self.copy.get(gl)) }
                     for p in parts {
                         match p.blend { Some(b) => blend(b), None => gl.disable(glow::BLEND) }
                         if p.tests { gl.enable(glow::DEPTH_TEST) }
@@ -888,7 +917,7 @@ impl Scene {
                         gl.bind_vertex_array(Some(p.shape)); gl.draw_elements(glow::TRIANGLES, p.corners, glow::UNSIGNED_INT, 0);
                         gl.depth_mask(false); gl.disable(glow::DEPTH_TEST); gl.enable(glow::BLEND);
                     }
-                    if parts.iter().any(|p| p.finish.mirror[0] > 0.) { sharp(gl, &self.copy) }
+                    if parts.iter().any(|p| p.finish.mirror[0] > 0.) { sharp(gl, &self.copy.get(gl)) }
                     gl.bind_vertex_array(Some(self.flat)); blend(Blend::Normal);
                     continue;
                 }
@@ -903,11 +932,12 @@ impl Scene {
                         let look = &p.look;
                         blend(look.blend);
                         if let Some((normal, amount)) = &look.refract {
-                            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.fbo)); gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.copy.fbo));
-                            gl.blit_framebuffer(0, 0, canvas.w, canvas.h, 0, 0, self.copy.w, self.copy.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+                            let copy = self.copy.get(gl);
+                            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.fbo)); gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(copy.fbo));
+                            gl.blit_framebuffer(0, 0, canvas.w, canvas.h, 0, 0, copy.w, copy.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
                             bind(gl, canvas);
                             gl.active_texture(glow::TEXTURE1); gl.bind_texture(glow::TEXTURE_2D, normal.as_ref().map(|n| n.id));
-                            gl.active_texture(glow::TEXTURE2); gl.bind_texture(glow::TEXTURE_2D, Some(self.copy.tex));
+                            gl.active_texture(glow::TEXTURE2); gl.bind_texture(glow::TEXTURE_2D, Some(copy.tex));
                             gl.uniform_3_f32(Some(&self.simple.f), 1. / canvas.w as f32, 1. / canvas.h as f32, normal.as_ref().map_or(0., |n| if n.format == 8 { -amount } else { *amount }));
                         }
                         if deep.is_some() { gl.enable(glow::DEPTH_TEST) }
@@ -950,13 +980,14 @@ impl Scene {
                 let (tex, rect) = match &l.source {
                     Source::Tex(t0) => frame_of(t0, t),
                     _ => {
-                        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.fbo)); gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.copy.fbo));
-                        gl.blit_framebuffer(0, 0, canvas.w, canvas.h, 0, 0, self.copy.w, self.copy.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
-                        (self.copy.tex, [(x - hw) / w, 1. - (y + hh) / h, 2. * hw / w, 2. * hh / h])
+                        let copy = self.copy.get(gl);
+                        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.fbo)); gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(copy.fbo));
+                        gl.blit_framebuffer(0, 0, canvas.w, canvas.h, 0, 0, copy.w, copy.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+                        (copy.tex, [(x - hw) / w, 1. - (y + hh) / h, 2. * hw / w, 2. * hh / h])
                     }
                 };
                 let mut result = (tex, rect);
-                if l.finish.as_ref().is_some_and(|f| f.mirror[0] > 0.) { behind(gl, canvas, &self.copy) }
+                if l.finish.as_ref().is_some_and(|f| f.mirror[0] > 0.) { behind(gl, canvas, &self.copy.get(gl)) }
                 if let Some(bufs) = &l.buffers {
                     gl.disable(glow::BLEND);
                     bind(gl, &bufs[0]);
@@ -973,7 +1004,7 @@ impl Scene {
                         gl.uniform_1_i32(Some(&self.simple.k), 0);
                         cur = 1;
                     } else { quad(gl, first, tex, rect, &IDENTITY, [1.; 4]); }
-                    if l.finish.as_ref().is_some_and(|f| f.mirror[0] > 0.) { sharp(gl, &self.copy) }
+                    if l.finish.as_ref().is_some_and(|f| f.mirror[0] > 0.) { sharp(gl, &self.copy.get(gl)) }
                     for Effect { passes, fbos, .. } in l.effects.iter_mut().filter(|e| e.on) { for step in passes.iter() {
                         let p = match step {
                             Step::Draw(p) => p,
@@ -1009,9 +1040,10 @@ impl Scene {
                 let mixer = if let Blend::Mix(n) = l.blend { self.mixers.get(&n) } else { None };
                 if let Some(mixer) = mixer {
                     // These modes need to know what is already there.
-                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.fbo)); gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.copy.fbo));
-                    gl.blit_framebuffer(0, 0, canvas.w, canvas.h, 0, 0, self.copy.w, self.copy.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
-                    gl.active_texture(glow::TEXTURE2); gl.bind_texture(glow::TEXTURE_2D, Some(self.copy.tex));
+                    let copy = self.copy.get(gl);
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(canvas.fbo)); gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(copy.fbo));
+                    gl.blit_framebuffer(0, 0, canvas.w, canvas.h, 0, 0, copy.w, copy.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+                    gl.active_texture(glow::TEXTURE2); gl.bind_texture(glow::TEXTURE_2D, Some(copy.tex));
                     gl.use_program(Some(mixer.id)); gl.uniform_1_i32(Some(&mixer.k), 3);
                 }
                 bind(gl, canvas); blend(l.blend);
@@ -1230,7 +1262,7 @@ fn halve(w: usize, h: usize, px: &[u8]) -> (usize, usize, Vec<u8>) {
     (sw, sh, out)
 }
 /// A surface with several samples per dot beside the frame, or nothing when the Mac can't make one.
-fn smooth(gl: &glow::Context, frame: &Target, samples: i32, format: u32) -> Option<Target> { unsafe {
+fn smooth(gl: &glow::Context, frame: &Target, samples: i32, format: u32) -> Option<(Target, glow::Renderbuffer)> { unsafe {
     if samples < 2 { return None }
     let (color, fbo) = (gl.create_renderbuffer().ok()?, gl.create_framebuffer().ok()?);
     while gl.get_error() != glow::NO_ERROR {}
@@ -1238,7 +1270,7 @@ fn smooth(gl: &glow::Context, frame: &Target, samples: i32, format: u32) -> Opti
     gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, frame.w, frame.h);
     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
     gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::RENDERBUFFER, Some(color));
-    if gl.get_error() == glow::NO_ERROR && gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE { return Some(Target { fbo, ..*frame }) }
+    if gl.get_error() == glow::NO_ERROR && gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE { return Some((Target { fbo, ..*frame }, color)) }
     gl.delete_framebuffer(fbo); gl.delete_renderbuffer(color); None
 } }
 fn upload(gl: &glow::Context, w: i32, h: i32, px: &[u8], nearest: bool, clamp: bool) -> Result<glow::Texture> { unsafe {
@@ -1338,7 +1370,7 @@ mod tests {
             };
             for p in px.chunks_exact_mut(4) { p[3] = 255 }
             image::RgbaImage::from_raw(fw as u32, fh as u32, px).unwrap().save(format!("{out}/{id}.png")).unwrap();
-            println!("{id}: {fw}x{fh}, {} layers, {} skipped, gl error {err}", s.layers.len(), s.skipped.len());
+            println!("{id}: {fw}x{fh}, {} layers, {} skipped, gl error {err}, smoothed {}, copy {}", s.layers.len(), s.skipped.len(), s.multi.is_some(), s.copy.made.get().is_some());
         }
     }
 
@@ -1370,6 +1402,16 @@ mod tests {
         }
     }
 
+    #[test] fn smoothing_is_kept_where_edges_show() {
+        let (mid, scene, one) = ([960., 540., 0.], [1920., 1080.], [1.; 3]);
+        let edge = |size, scale, angle, travel| slanted_or_loose(mid, size, scale, angle, travel, scene);
+        // Still and upright: small or large makes no difference.
+        assert!(!edge([300., 200.], one, 0., [0.; 2]) && !edge(scene, one, 0., [0.; 2]));
+        assert!(edge(scene, one, 0.01, [0.; 2]));
+        // Moving with the pointer shows an edge, unless enough of the picture lies outside the scene.
+        assert!(edge(scene, one, 0., [10., 0.]) && edge(scene, one, 0., [0., 10.]));
+        assert!(!edge(scene, [1.1, 1.1, 1.], 0., [10., 10.]) && !edge(scene, [-1.1, 1.1, 1.], 0., [10., 10.]) && edge(scene, [1.1, 1.1, 1.], 0., [200., 0.]));
+    }
     #[test] fn halved_pictures_keep_their_colors() {
         let px: Vec<u8> = (0..5 * 2).flat_map(|i| if i % 5 < 2 { [200, 0, 0, 255] } else { [0, 100, 0, 255] }).collect();
         assert_eq!(halve(5, 2, &px), (2, 1, vec![200, 0, 0, 255, 0, 100, 0, 255]));
