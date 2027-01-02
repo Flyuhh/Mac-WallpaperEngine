@@ -300,7 +300,7 @@ pub struct Sound { pub data: Vec<u8>, pub volume: f32, pub repeat: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Quality { /** Lets scenes made for it go brighter than white. */ pub hdr: bool, /** Samples per dot for smooth edges; 0 or 1 for none. */ pub samples: i32, /** Large textures at half their size. */ pub half: bool, /** Width of a shadow picture; 0 for no shadows. */ pub shade: i32, /** Shadows blur with distance. */ pub soft: bool, /** Directions to look in for corners that light hardly reaches; 0 for none. */ pub around: i32, pub mirrors: bool }
 impl Default for Quality { fn default() -> Self { Self { hdr: false, samples: 0, half: false, shade: 1024, soft: false, around: 0, mirrors: true } } }
-pub struct Scene { quality: Quality, /** Where layers are drawn first when edges are smoothed. */ multi: Option<Target>, shake: Option<Shake>, /** Presses (true) and releases on the bare desktop, waiting for the next frame. */ pub buttons: Vec<bool>, /** What the Mac is playing right now. */ pub sound: Levels, /** The current song, and whether wallpapers may know it. */ pub song: (crate::media::Song, bool), told: Option<(u64, u64, bool)>, /** Kept only when scripts can add layers. */ kit: Option<Box<(Assets, Map<String, Value>)>>, loaded: HashMap<(String, bool), Tex>, camera: Camera, lights: Vec<Light>, lit: Option<Lit>, /** The light that is everywhere: from above, and from below. */ fog: [Fog; 2], bloom: Option<Bloom>, /** Whether to draw the scene's glow. */ pub glows: bool, /** Whether to mirror the picture, and how to change its colours. */ pub flip: bool, pub colors: crate::look::Colors, last_pass: (shader_simple::Simple, [glow::UniformLocation; 2]), /** Where the finished picture goes: the window, unless a test wants it. */ screen: Option<glow::Framebuffer>, ambient: [[f32; 3]; 2], cursor: [f32; 2], scripts: Option<Scripts>, dynamic: bool, nodes: HashMap<i64, Node>, /** Path layers. */ paths: HashMap<i64, Route>, /** The path and the picture that each particle layer is tied to. */ ties: HashMap<i64, [Option<i64>; 2]>, /** Solid places on those pictures, from −1 to 1. */ solid: HashMap<i64, Vec<[f32; 2]>>, feeds: HashSet<i64>, outputs: HashMap<i64, (glow::Texture, f32, f32)>, clips: Vec<(glow::Texture, Clip)>, pub sounds: Vec<Sound>, gl: glow::Context, simple: shader_simple::Simple, mixers: HashMap<i64, shader_simple::Simple>, w: f32, h: f32, clear: [f32; 4], layers: Vec<Layer>, blank: glow::Texture, /** The corner list for squares, and a second one refilled for each puppet. */ flat: glow::VertexArray, bent: (glow::VertexArray, glow::Buffer, glow::Buffer), frame: Target, copy: Spare, start: Instant, last: f32, parallax: f32, easing: f32, smooth: [f32; 2], pub skipped: Vec<String> }
+pub struct Scene { /** When it was paused. */ held: Option<std::time::Instant>, quality: Quality, /** Where layers are drawn first when edges are smoothed. */ multi: Option<Target>, shake: Option<Shake>, /** Presses (true) and releases on the bare desktop, waiting for the next frame. */ pub buttons: Vec<bool>, /** What the Mac is playing right now. */ pub sound: Levels, /** The current song, and whether wallpapers may know it. */ pub song: (crate::media::Song, bool), told: Option<(u64, u64, bool)>, /** Kept only when scripts can add layers. */ kit: Option<Box<(Assets, Map<String, Value>)>>, loaded: HashMap<(String, bool), Tex>, camera: Camera, lights: Vec<Light>, lit: Option<Lit>, /** The light that is everywhere: from above, and from below. */ fog: [Fog; 2], bloom: Option<Bloom>, /** Whether to draw the scene's glow. */ pub glows: bool, /** Whether to mirror the picture, and how to change its colours. */ pub flip: bool, pub colors: crate::look::Colors, last_pass: (shader_simple::Simple, [glow::UniformLocation; 2]), /** Where the finished picture goes: the window, unless a test wants it. */ screen: Option<glow::Framebuffer>, ambient: [[f32; 3]; 2], cursor: [f32; 2], scripts: Option<Scripts>, dynamic: bool, nodes: HashMap<i64, Node>, /** Path layers. */ paths: HashMap<i64, Route>, /** The path and the picture that each particle layer is tied to. */ ties: HashMap<i64, [Option<i64>; 2]>, /** Solid places on those pictures, from −1 to 1. */ solid: HashMap<i64, Vec<[f32; 2]>>, feeds: HashSet<i64>, outputs: HashMap<i64, (glow::Texture, f32, f32)>, clips: Vec<(glow::Texture, Clip)>, pub sounds: Vec<Sound>, gl: glow::Context, simple: shader_simple::Simple, mixers: HashMap<i64, shader_simple::Simple>, w: f32, h: f32, clear: [f32; 4], layers: Vec<Layer>, blank: glow::Texture, /** The corner list for squares, and a second one refilled for each puppet. */ flat: glow::VertexArray, bent: (glow::VertexArray, glow::Buffer, glow::Buffer), frame: Target, copy: Spare, start: Instant, last: f32, parallax: f32, easing: f32, smooth: [f32; 2], pub skipped: Vec<String> }
 mod shader_simple { pub struct Simple { pub id: glow::Program, pub m: glow::UniformLocation, pub r: glow::UniformLocation, pub c: glow::UniformLocation, pub k: glow::UniformLocation, pub f: glow::UniformLocation } }
 
 const FEED: &str = "_rt_imageLayerComposite_";
@@ -414,7 +414,7 @@ impl Scene {
             gl.enable_vertex_attrib_array(1); gl.vertex_attrib_pointer_f32(1, 2, glow::FLOAT, false, 16, 8);
             gl.bind_vertex_array(Some(vao));
             let shake = (resolve(&g["camerashake"], props) == true).then(|| Shake { size: set("camerashakeamplitude", 0.5).clamp(0., 10.), speed: set("camerashakespeed", 3.).clamp(0., 50.), rough: set("camerashakeroughness", 1.).clamp(0., 10.) });
-            let mut s = Scene { quality, multi, shake, buttons: vec![], sound: crate::audio::SILENCE, song: Default::default(), told: None, kit: None, loaded: HashMap::new(), camera, lights: vec![], lit: None, ambient, fog, flip: false, colors: crate::look::PLAIN, last_pass, screen: None, bloom, glows: std::env::var_os("DP_PLAIN").is_none(), easing, cursor: [0.; 2], scripts: None, dynamic: false, nodes: HashMap::new(), paths: HashMap::new(), ties: HashMap::new(), solid: HashMap::new(), blank, flat: vao, bent, feeds: HashSet::new(), outputs: HashMap::new(), clips: vec![], sounds: vec![], gl, simple, mixers: HashMap::new(), w, h, clear: [cc[0], cc[1], cc[2], 1.], layers: vec![], frame, copy, start: Instant::now(), last: 0., parallax, smooth: [0.; 2], skipped: vec![] };
+            let mut s = Scene { held: None, quality, multi, shake, buttons: vec![], sound: crate::audio::SILENCE, song: Default::default(), told: None, kit: None, loaded: HashMap::new(), camera, lights: vec![], lit: None, ambient, fog, flip: false, colors: crate::look::PLAIN, last_pass, screen: None, bloom, glows: std::env::var_os("DP_PLAIN").is_none(), easing, cursor: [0.; 2], scripts: None, dynamic: false, nodes: HashMap::new(), paths: HashMap::new(), ties: HashMap::new(), solid: HashMap::new(), blank, flat: vao, bent, feeds: HashSet::new(), outputs: HashMap::new(), clips: vec![], sounds: vec![], gl, simple, mixers: HashMap::new(), w, h, clear: [cc[0], cc[1], cc[2], 1.], layers: vec![], frame, copy, start: Instant::now(), last: 0., parallax, smooth: [0.; 2], skipped: vec![] };
             for o in &objects {
                 s.nodes.insert(o["id"].as_i64().unwrap_or(-1), node_of(o, props)); s.connect(o);
             }
@@ -726,7 +726,14 @@ impl Scene {
         Ok((Tex { format: 0, id, w, h, frames: vec![], pages: vec![id], page_size: [w, h] }, [w, h]))
     }
 
-    pub fn run(&self, on: bool) { for (_, c) in &self.clips { c.run(on) } }
+    /// Pauses, or goes on from the very same moment.
+    pub fn run(&mut self, on: bool) {
+        for (_, c) in &self.clips { c.run(on) }
+        if !on { self.held.get_or_insert_with(std::time::Instant::now); } else if let Some(h) = self.held.take() { self.start += h.elapsed() }
+    }
+    /// How far its animations are, and a way to start there.
+    pub fn moment(&self) -> f32 { self.last }
+    pub fn skip(&mut self, to: f32, rate: f32) { self.start -= std::time::Duration::from_secs_f32((to / rate.max(0.01)).clamp(0., 1e6)); self.last = to }
 
     /// A texture as effect shaders read it: two-channel images stay raw and are described by their format.
     fn texture(&mut self, a: &Assets, name: &str) -> Result<Tex> { self.open(a, name, false) }
@@ -840,11 +847,28 @@ impl Scene {
         let to = target(&self.gl, width, height)?;
         self.screen = Some(to.fbo); self.start -= std::time::Duration::from_millis(900);
         for _ in 0..3 { self.start -= std::time::Duration::from_millis(33); self.draw(width, height, [0.; 2], "stretch", 1.) }
-        let mut px = vec![0u8; (width * height * 4) as usize];
-        unsafe { bind(&self.gl, &to); self.gl.read_pixels(0, 0, width, height, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px))); }
+        Ok((width as u32, height as u32, self.pixels(&to)))
+    }
+    /// The colours a window of this size shows right now, top row first.
+    pub fn shot(&mut self, width: i32, height: i32, fit: &str) -> Result<Vec<u8>> {
+        let (to, was) = (target(&self.gl, width, height)?, self.screen);
+        // Time stands still, so that the picture is the last one shown.
+        let rate = self.last / self.start.elapsed().as_secs_f32().max(0.001);
+        let at = [if self.flip { -self.smooth[0] } else { self.smooth[0] }, self.smooth[1]];
+        self.screen = Some(to.fbo); self.draw(width, height, at, fit, rate); self.screen = was;
+        let px = self.pixels(&to);
+        unsafe { self.gl.delete_framebuffer(to.fbo); self.gl.delete_texture(to.tex) }
+        Ok(px)
+    }
+    fn pixels(&self, of: &Target) -> Vec<u8> {
+        let (row, h) = (of.w as usize * 4, of.h as usize);
+        let mut px = vec![0u8; row * h];
+        unsafe { bind(&self.gl, of); self.gl.read_pixels(0, 0, of.w, of.h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px))); }
         for p in px.chunks_exact_mut(4) { p[3] = 255 }
-        // OpenGL gives the bottom row first.
-        Ok((width as u32, height as u32, px.chunks_exact(width as usize * 4).rev().flatten().copied().collect()))
+        // OpenGL gives the bottom row first. Turned over in place: a second list would leave megabytes behind as it grows.
+        let (top, rest) = px.split_at_mut(h / 2 * row);
+        for (a, b) in top.chunks_exact_mut(row).zip(rest.chunks_exact_mut(row).rev()) { a.swap_with_slice(b) }
+        px
     }
 
     pub fn draw(&mut self, width: i32, height: i32, pointer: [f32; 2], fit: &str, rate: f32) {

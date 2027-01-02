@@ -10,8 +10,10 @@ use objc2_quartz_core::CALayer;
 use objc2_web_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
+/// How long the screen must be off before wallpapers leave memory. Time that the Mac itself sleeps doesn't count, so opening the lid finds them where they were.
+const DARK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// kCGDesktopWindowLevel: above the system wallpaper, below the desktop icons.
 const DESKTOP_LEVEL: isize = -2147483623;
 const BELOW: NSWindowCollectionBehavior = NSWindowCollectionBehavior::CanJoinAllSpaces.union(NSWindowCollectionBehavior::Stationary).union(NSWindowCollectionBehavior::IgnoresCycle);
@@ -48,15 +50,30 @@ impl Playback {
 #[derive(Clone, Serialize)]
 pub struct Display { pub id: String, pub name: String, /** Where it stands: from the left, and down from the top. */ pub x: f64, pub y: f64, pub width: f64, pub height: f64, pub main: bool }
 
+#[allow(deprecated)]
 enum Content {
     Video { player: Retained<AVQueuePlayer>, layer: Retained<AVPlayerLayer>, _loop: Retained<AVPlayerLooper> },
     Web { view: Retained<WKWebView>, video: bool },
     Scene { context: Retained<NSOpenGLContext>, view: Retained<NSView>, scene: Box<Scene>, sounds: Vec<(Retained<AVAudioPlayer>, f32)> },
+    /** A picture that holds the place of a wallpaper taken out of memory. */ Still,
 }
-struct Surface { /** The wallpaper's id. */ id: String, window: Retained<NSWindow>, content: Content, running: bool, frame: NSRect, listens: bool, /** The last song details this page was given. */ told: Option<(u64, u64, bool)> }
+struct Surface { /** The wallpaper's id. */ id: String, window: Retained<NSWindow>, content: Content, running: bool, frame: NSRect, listens: bool, /** The last song details this page was given. */ told: Option<(u64, u64, bool)>, /** When it first drew. */ drawn: Option<Instant>, /** How far its animations were when it was put away. */ moment: f32, /** Put away while nobody could see it. */ kept: bool, /** A web page's picture, once it arrives. */ shot: Rc<RefCell<Option<Retained<NSImage>>>> }
+/// A wallpaper on its way out.
+struct Leaving { surface: Surface, display: String, asked: Instant, /** When it started to fade. */ since: Option<Instant> }
+
+impl Surface {
+    /// Whether there is something to see yet.
+    fn ready(&self, asked: Instant) -> bool { match &self.content {
+        Content::Video { layer, .. } => unsafe { layer.isReadyForDisplay() },
+        // A page paints a little after it has loaded.
+        Content::Web { view, .. } => asked.elapsed().as_millis() > 500 && !unsafe { view.isLoading() },
+        // What it drew takes a while to reach a screen that has just come on.
+        Content::Scene { .. } => self.drawn.is_some_and(|t| t.elapsed().as_millis() > 1000), Content::Still => true,
+    } }
+}
 
 #[derive(Default)]
-pub struct Stage { surfaces: HashMap<String, Surface>, /** Wallpapers on their way out, and when they started to fade. */ leaving: Vec<(Surface, Option<std::time::Instant>)>, pub paused: bool, /** Paused, or silenced, because of a rule about another app. */ held: bool, hushed: bool, /** Paused for a reason that doesn't stop the screen saver. */ rest: bool, /** Taken out of memory because of such a rule. */ gone: bool, /** Since when wallpapers have covered the screen. */ over: Option<std::time::Instant>, down: bool, on_desktop: bool, at: (f64, f64) }
+pub struct Stage { surfaces: HashMap<String, Surface>, leaving: Vec<Leaving>, pub paused: bool, /** Paused, or silenced, because of a rule about another app. */ held: bool, hushed: bool, /** Paused for a reason that doesn't stop the screen saver. */ rest: bool, /** When the screen went off. */ dark: Option<Instant>, /** Taken out of memory because of such a rule. */ gone: bool, /** Since when wallpapers have covered the screen. */ over: Option<std::time::Instant>, down: bool, on_desktop: bool, at: (f64, f64) }
 
 pub fn screens(mtm: MainThreadMarker) -> Vec<(String, Retained<NSScreen>)> {
     NSScreen::screens(mtm).iter().map(|s| {
@@ -98,6 +115,10 @@ impl Stage {
         if self.gone { return Ok(()) }
         let screen = screens(mtm).into_iter().find(|(id, _)| id == display).map(|(_, s)| s).ok_or_else(|| anyhow!("That display is no longer connected"))?;
         let frame = screen.frame();
+        // A video only waited, so it can go straight on.
+        if let Some(s) = self.surfaces.get_mut(display).filter(|s| s.kept && s.id == w.id && s.frame == frame && matches!(s.content, Content::Video { .. })) { (s.kept, s.running) = (false, true); self.playback(p); return Ok(()) }
+        // What is on screen now stays in front until the new one has something to show.
+        let over = self.surfaces.get(display).filter(|s| self.over.is_none() && (s.kept || p.fade && s.id != w.id)).map(|s| s.window.windowNumber());
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame, NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false) };
         unsafe { window.setReleasedWhenClosed(false) };
@@ -105,10 +126,12 @@ impl Stage {
         window.setCollectionBehavior(BELOW);
         window.setIgnoresMouseEvents(true);
         window.setHasShadow(false);
+        // No zooming in when it appears.
+        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
         window.setBackgroundColor(Some(&NSColor::blackColor()));
         window.setFrame_display(frame, true);
         let native = w.entry.extension().is_some_and(|e| ["mp4", "mov", "m4v"].iter().any(|x| e.eq_ignore_ascii_case(x)));
-        let content = match w.kind {
+        let mut content = match w.kind {
             Kind::Video if native => unsafe {
                 let item = AVPlayerItem::playerItemWithURL(&url(&w.entry), mtm);
                 let player = AVQueuePlayer::new(mtm);
@@ -138,17 +161,19 @@ impl Stage {
                 unsafe { view.loadFileURL_allowingReadAccessToURL(&url(&page), &url(&w.dir)) };
                 Content::Web { view, video }
             }
-            Kind::Scene => scene_view(mtm, &window, bounds, w, &values(w, custom), engine, p.quality())?,
+            Kind::Scene => scene_view(mtm, &window, over, bounds, w, &values(w, custom), engine, p.quality())?,
             _ => bail!("This wallpaper type can't run on macOS"),
         };
-        window.orderFront(None);
+        // Goes on from where its picture was taken.
+        if let (Content::Scene { scene, .. }, Some(old)) = (&mut content, self.surfaces.get(display).filter(|s| s.kept && s.id == w.id)) { scene.skip(old.moment, p.looks.get(&w.id).and_then(|l| l.rate).unwrap_or(p.rate)) }
+        arrive(&window, over);
         // A new wallpaper can fade in under the old one. The same one with other settings changes at once.
         match self.surfaces.remove(display) {
-            Some(old) if p.fade && old.id != w.id && self.over.is_none() => { hush(&old.content); old.window.orderFront(None); self.leaving.push((old, None)) }
+            Some(old) if over.is_some() => { hush(&old.content); self.leaving.push(Leaving { surface: old, display: display.into(), asked: Instant::now(), since: None }) }
             Some(old) => { self.surfaces.insert(display.into(), old); self.remove(display) }
             None => {}
         }
-        self.surfaces.insert(display.into(), Surface { id: w.id.clone(), window, content, running: true, frame, listens: w.audio, told: None });
+        self.surfaces.insert(display.into(), Surface { id: w.id.clone(), window, content, running: true, frame, listens: w.audio, told: None, drawn: None, moment: 0., kept: false, shot: Rc::default() });
         self.playback(p);
         Ok(())
     }
@@ -158,11 +183,53 @@ impl Stage {
             hush(&s.content); s.window.orderOut(None); s.window.close();
         }
     }
+    /// Puts every wallpaper away to free memory. Where nobody can see it, a picture stays, so that macOS's own wallpaper never shows when the screen comes back.
+    #[allow(deprecated)]
+    fn put_away(&mut self, mtm: MainThreadMarker, unseen: bool, p: &Playback) {
+        if !unseen { for d in self.active() { self.remove(&d) } return }
+        for s in self.surfaces.values_mut() {
+            if !std::mem::replace(&mut s.kept, true) {
+                s.running = false; hush(&s.content);
+                match &mut s.content {
+                    Content::Scene { context, view, scene, .. } => {
+                        context.makeCurrentContext(); s.moment = scene.moment();
+                        let (px, look) = (view.convertRectToBacking(view.bounds()).size, p.looks.get(&s.id));
+                        match scene.shot(px.width as i32, px.height as i32, look.and_then(|l| l.fit.as_deref()).unwrap_or(&p.fit)).and_then(|d| picture(&d, px.width as usize, px.height as usize)) {
+                            Ok(i) => *s.shot.borrow_mut() = Some(i),
+                            Err(e) => eprintln!("scene {}: no still: {e:#}", s.id),
+                        }
+                    }
+                    Content::Web { view, .. } => {
+                        let to = s.shot.clone();
+                        let done = block2::RcBlock::new(move |i: *mut NSImage, _: *mut NSError| *to.borrow_mut() = unsafe { Retained::retain(i) });
+                        unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) }
+                    }
+                    // A video that isn't playing needs little, so it just waits.
+                    Content::Video { .. } | Content::Still => {}
+                }
+            }
+            // Without a picture the wallpaper itself stays where it is, paused.
+            if let Some(i) = s.shot.borrow_mut().take() {
+                let (view, layer) = (NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), s.frame.size)), CALayer::layer());
+                unsafe { layer.setContents(Some(&i)) }
+                view.setLayer(Some(&layer)); view.setWantsLayer(true);
+                s.window.setContentView(Some(&view));
+                // The current context stays in memory, with all its textures, until it is let go.
+                if let Content::Scene { context, .. } = std::mem::replace(&mut s.content, Content::Still) { context.clearDrawable(); NSOpenGLContext::clearCurrentContext() }
+            }
+        }
+    }
+    /// Removes pictures whose wallpaper could not come back.
+    pub fn sweep(&mut self) { if self.gone { return } for d in self.active() { if self.surfaces[&d].kept { self.remove(&d) } } }
     /// Moves every fade along.
     fn dim(&mut self) {
-        self.leaving.retain_mut(|(s, since)| {
-            let left = 1. - since.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f64() / 0.6;
-            if left > 0. { s.window.setAlphaValue(left) } else { s.window.orderOut(None); s.window.close() }
+        let now = &self.surfaces;
+        self.leaving.retain_mut(|l| {
+            // A wallpaper that was put away waits for its replacement, within reason.
+            if l.since.is_none() && l.surface.kept && l.asked.elapsed().as_secs() < 5 && now.get(&l.display).is_some_and(|s| !s.ready(l.asked)) { return true }
+            let left = 1. - l.since.get_or_insert_with(Instant::now).elapsed().as_secs_f64() / 0.6;
+            let w = &l.surface.window;
+            if left > 0. { w.setAlphaValue(left) } else { w.orderOut(None); w.close() }
             left > 0.
         });
     }
@@ -187,6 +254,7 @@ impl Stage {
                     eval(view, &format!("window.__dp&&window.__dp.media({},{},{},{});window.__dp&&window.__dp.look({},{})", p.volume, p.muted, rate, Value::from(fit), Value::from(look.css()), look.flip));
                 }
                 Content::Scene { sounds, .. } => for (a, v) in sounds { unsafe { a.setVolume(if p.muted { 0.0 } else { v.clamp(0.0, 1.0) * p.volume }) } },
+                Content::Still => {}
             }
         }
     }
@@ -198,7 +266,7 @@ impl Stage {
     /// Puts wallpapers over everything, or back under the desktop icons, whichever is due.
     fn cover(&mut self, minutes: u32) {
         let was = self.over;
-        let able = !self.surfaces.is_empty() && !self.paused && !self.held;
+        let able = !self.surfaces.is_empty() && !self.paused && !self.held && !self.gone;
         let idle = crate::saver::idle();
         // Asking what keeps the screen on is only worth it when everything else says yes.
         let on = able && crate::saver::wanted(was.map(|t| t.elapsed().as_secs_f64()), idle, minutes, false) && (was.is_some() || !crate::saver::busy());
@@ -217,7 +285,7 @@ impl Stage {
         NSCursor::setHiddenUntilMouseMoves(true);
     }
     /// Covers the screen right away; returns false when there is no wallpaper to show.
-    pub fn try_saver(&mut self) -> bool { let able = !self.surfaces.is_empty() && !self.paused && !self.held; if able { self.over = None; self.raise() } able }
+    pub fn try_saver(&mut self) -> bool { let able = !self.surfaces.is_empty() && !self.paused && !self.held && !self.gone; if able { self.over = None; self.raise() } able }
 
     /// Called on a timer: stops work for hidden desktops. Returns true when wallpapers need restoring: the display layout changed, or a rule let go.
     pub fn tick(&mut self, mtm: MainThreadMarker, p: &Playback) -> bool {
@@ -227,32 +295,40 @@ impl Stage {
         let asks = |c: &Cover| p.asks(c);
         let over = |act: &str| covers.values().any(|c| asks(c) == act);
         let asleep = crate::desk::screen_asleep();
+        if !asleep { self.dark = None } else { self.dark.get_or_insert_with(Instant::now); }
+        // Until then they only pause, which costs nothing and leaves nothing to load when the screen comes back.
+        let sleep = if !asleep { "run" } else if p.asleep == "stop" && self.dark.is_none_or(|t| t.elapsed() < DARK) { "pause" } else { &p.asleep };
         // Looking is only worth it when the answer matters.
-        let now = [if p.focused != "run" && crate::desk::other_in_front() { &p.focused } else { "run" }, if p.sounding != "run" && crate::desk::other_sounds() { &p.sounding } else { "run" }, if p.battery != "run" && crate::desk::on_battery() { &p.battery } else { "run" }, if asleep { &p.asleep } else { "run" }];
+        let now = [if p.focused != "run" && crate::desk::other_in_front() { &p.focused } else { "run" }, if p.sounding != "run" && crate::desk::other_sounds() { &p.sounding } else { "run" }, if p.battery != "run" && crate::desk::on_battery() { &p.battery } else { "run" }, sleep];
         want.mute |= now.contains(&"mute") || over("mute");
         // Memory is only worth freeing when no display needs its wallpaper.
-        want.stop |= now.contains(&"stop") || !covers.is_empty() && covers.values().all(|c| asks(c) == "stop");
+        let unseen = sleep == "stop" || !covers.is_empty() && covers.values().all(|c| asks(c) == "stop");
+        want.stop |= now.contains(&"stop") || unseen;
         self.rest = asleep || now.contains(&"pause") || over("all");
         let (changed, hushed, back) = (want.mute != self.hushed, want.mute, self.gone && !want.stop);
         (self.held, self.hushed, self.gone) = (want.pause, want.mute, want.stop);
-        if self.gone { for d in self.active() { self.remove(&d) } }
+        if self.gone { self.put_away(mtm, unseen, p) }
         if back { return true }
         self.cover(p.saver);
+        if self.gone { return false }
         // Wallpapers that started meanwhile need telling as well.
         if changed || hushed { self.playback(p) }
         for (id, s) in &mut self.surfaces {
-            let visible = s.window.occlusionState().contains(NSWindowOcclusionState::Visible);
+            // Something on its way out may still be in front.
+            let visible = !self.leaving.is_empty() || s.window.occlusionState().contains(NSWindowOcclusionState::Visible);
             let run = !self.paused && !self.held && (!self.rest || self.over.is_some()) && (self.over.is_some() || p.plays(covers.get(id), visible));
             if run == s.running { continue }
             s.running = run;
-            match &s.content {
+            match &mut s.content {
                 Content::Video { player, .. } => unsafe { if run { player.setRate(p.looks.get(&s.id).and_then(|l| l.rate).unwrap_or(p.rate)) } else { player.pause() } },
                 Content::Web { view, .. } => eval(view, &format!("window.__dp&&window.__dp.pause({})", !run)),
                 Content::Scene { sounds, scene, .. } => { scene.run(run); for (a, _) in sounds { unsafe { if run { a.play(); } else { a.pause() } } } }
+                Content::Still => {}
             }
         }
         let now: HashMap<_, _> = shapes.into_iter().map(|(id, s)| (id, s.frame())).collect();
-        self.surfaces.iter().any(|(id, s)| now.get(id) != Some(&s.frame))
+        // Displays come and go while the lid is closed; what counts is how things are afterwards.
+        !asleep && self.surfaces.iter().any(|(id, s)| now.get(id) != Some(&s.frame))
     }
     /// Draws one frame of every visible scene.
     #[allow(deprecated)]
@@ -281,7 +357,7 @@ impl Stage {
                 scene.sound = sound;
                 scene.song = (song.clone(), p.song);
                 scene.draw(px.width as i32, px.height as i32, ptr, look.and_then(|l| l.fit.as_deref()).unwrap_or(&p.fit), look.and_then(|l| l.rate).unwrap_or(p.rate));
-                context.flushBuffer();
+                context.flushBuffer(); s.drawn.get_or_insert_with(Instant::now);
             }
         }
     }
@@ -314,7 +390,19 @@ impl Stage {
 }
 
 /// Stops whatever a wallpaper is playing.
-fn hush(c: &Content) { match c { Content::Video { player, .. } => unsafe { player.pause() }, Content::Web { view, .. } => { eval(view, "window.__dp&&window.__dp.pause(true)"); unsafe { view.stopLoading() } } Content::Scene { sounds, .. } => for (a, _) in sounds { unsafe { a.stop() } } } }
+fn hush(c: &Content) { match c { Content::Video { player, .. } => unsafe { player.pause() }, Content::Web { view, .. } => { eval(view, "window.__dp&&window.__dp.pause(true)"); unsafe { view.stopLoading() } } Content::Scene { sounds, .. } => for (a, _) in sounds { unsafe { a.stop() } }, Content::Still => {} } }
+/// Shows a window, or puts it just behind another one.
+fn arrive(w: &NSWindow, over: Option<isize>) { match over { Some(n) => w.orderWindow_relativeTo(NSWindowOrderingMode::Below, n), None => w.orderFront(None) } }
+/// Makes an image from rows of red, green, blue and alpha.
+fn picture(px: &[u8], w: usize, h: usize) -> Result<Retained<NSImage>> {
+    if w == 0 || px.len() != w * h * 4 { bail!("empty picture") }
+    unsafe {
+        // In the screen's own colours, as OpenGL draws them.
+        let rep = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(NSBitmapImageRep::alloc(), std::ptr::null_mut(), w as isize, h as isize, 8, 4, true, false, NSDeviceRGBColorSpace, w as isize * 4, 32).ok_or_else(|| anyhow!("no room for a picture"))?;
+        std::ptr::copy_nonoverlapping(px.as_ptr(), rep.bitmapData(), px.len());
+        let i = NSImage::initWithSize(NSImage::alloc(), NSSize::new(w as f64, h as f64)); i.addRepresentation(&rep); Ok(i)
+    }
+}
 
 /// Gives a video layer new colours, or its own back.
 unsafe fn tint(layer: &AVPlayerLayer, c: Colors) {
@@ -372,7 +460,7 @@ fn desktop_at(m: NSPoint) -> bool {
 extern "C" { fn dlopen(name: *const std::ffi::c_char, flag: i32) -> *mut std::ffi::c_void; fn dlsym(lib: *mut std::ffi::c_void, name: *const std::ffi::c_char) -> *const std::ffi::c_void; }
 
 #[allow(deprecated)]
-fn scene_view(mtm: MainThreadMarker, window: &NSWindow, bounds: NSRect, w: &Wallpaper, props: &Value, engine: Option<&std::path::Path>, quality: Quality) -> Result<Content> {
+fn scene_view(mtm: MainThreadMarker, window: &NSWindow, over: Option<isize>, bounds: NSRect, w: &Wallpaper, props: &Value, engine: Option<&std::path::Path>, quality: Quality) -> Result<Content> {
     unsafe {
         // Core profile 4.1, double buffered, 24-bit colour with alpha, hardware only. HDR needs 64-bit floating-point colour.
         let none = Map::new();
@@ -387,7 +475,7 @@ fn scene_view(mtm: MainThreadMarker, window: &NSWindow, bounds: NSRect, w: &Wall
         view.setWantsBestResolutionOpenGLSurface(true);
         view.setWantsExtendedDynamicRangeOpenGLSurface(hdr);
         window.setContentView(Some(&view));
-        window.orderFront(None);
+        arrive(window, over);
         context.setView(Some(&view), mtm);
         context.makeCurrentContext();
         let gl = gl()?;

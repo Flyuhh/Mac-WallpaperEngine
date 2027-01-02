@@ -936,11 +936,12 @@ dependencies = [
 
 [[package]]
 name = "driftpane"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "aes",
  "anyhow",
  "base64 0.22.1",
+ "block2",
  "cbc",
  "futures-util",
  "glow",

@@ -1,6 +1,6 @@
 [package]
 name = "driftpane"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Animated wallpaper client for macOS with Steam Workshop support"
 
@@ -38,6 +38,7 @@ glow = "0.18"
 glslang = "0.9"
 spirv-cross2 = { version = "0.7", default-features = false, features = ["glsl"] }
 objc2 = "0.6"
+block2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-web-kit = "0.3"
 objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-video"] }

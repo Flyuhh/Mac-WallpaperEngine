@@ -86,6 +86,7 @@ pub fn restore(app: &AppHandle) {
         for (d, id) in c.assigned.iter().filter(|(d, _)| live.contains(d)) {
             if let Ok(w) = st.find(id) { if let Err(e) = s.show(mtm, d, &w, c.properties.get(id).unwrap_or(&Map::new()), &c.playback, Some(&st.engine())) { eprintln!("restore {id}: {e:#}") } }
         }
+        s.sweep();
     });
 }
 /// Shows the saved wallpapers at launch, unless the last launch crashed while doing so. With a window they wait until it has drawn.
